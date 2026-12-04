@@ -759,19 +759,27 @@ impl Node {
     }
 
     async fn mode_for(&self, conn: &Connection) -> ConnectionMode {
+        // Prefer an active direct path (LAN before WAN); fall back to relay only when no direct
+        // path is in use. iroh may list the relay path as active alongside a hole-punched one.
+        let mut best: Option<ConnectionMode> = None;
         if let Some(info) = self.inner.endpoint.remote_info(conn.remote_id()).await {
             for a in info.addrs() {
                 if !matches!(a.usage(), iroh::endpoint::TransportAddrUsage::Active) {
                     continue;
                 }
-                match a.addr() {
-                    TransportAddr::Ip(sa) => return classify_addr(false, Some(sa.ip())),
-                    TransportAddr::Relay(_) => return classify_addr(true, None),
-                    _ => {}
-                }
+                let mode = match a.addr() {
+                    TransportAddr::Ip(sa) => classify_addr(false, Some(sa.ip())),
+                    TransportAddr::Relay(_) => classify_addr(true, None),
+                    _ => continue,
+                };
+                best = Some(match (best, mode) {
+                    (_, ConnectionMode::DirectLan) | (Some(ConnectionMode::DirectLan), _) => ConnectionMode::DirectLan,
+                    (_, ConnectionMode::DirectP2pWan) | (Some(ConnectionMode::DirectP2pWan), _) => ConnectionMode::DirectP2pWan,
+                    (_, m) => m,
+                });
             }
         }
-        ConnectionMode::EncryptedRelay
+        best.unwrap_or(ConnectionMode::EncryptedRelay)
     }
 
     fn local_device(&self, is_host: bool) -> Device {
@@ -934,6 +942,12 @@ fn load_or_create_secret(root: &Path) -> Result<SecretKey> {
     }
     std::fs::write(&path, key.to_bytes())?;
     Ok(key)
+}
+
+/// This device's stable id (iroh EndpointId) for the workspace at `root`, creating the device
+/// key on first use. Lets offline tools (CLI, MCP server) attribute events to this device.
+pub fn local_device_id(root: &Path) -> Result<String> {
+    Ok(load_or_create_secret(root)?.public().to_string())
 }
 
 pub async fn resolve_lan_code(code: &str, timeout: Duration) -> Result<JoinTicket> {

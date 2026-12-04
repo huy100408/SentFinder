@@ -1,0 +1,689 @@
+//! Tauri-independent workspace manager: registry of known workspaces, their stores and P2P
+//! nodes, and every operation the UI performs. `lib.rs` wraps these in `#[tauri::command]`s.
+
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine;
+use sentfinder_core::{
+    ApprovalRequest, ConnectionMode, Device, FeedEvent, JoinTicket, LilFinderDigest, Pipeline,
+    PipelineRun, Platform, Rule, Store, Task, WorkspaceFile, now_ms,
+};
+use sentfinder_net::{Node, NodeEvent, NodeOptions, RelayChoice};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+
+pub type EmitFn = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Host,
+    Client,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegistryEntry {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceSummary {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub role: Role,
+    pub lan_code: String,
+    pub join_code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceState {
+    pub summary: WorkspaceSummary,
+    pub workspace: WorkspaceFile,
+    pub tasks: Vec<Task>,
+    pub approvals: Vec<ApprovalRequest>,
+    pub pipelines: Vec<Pipeline>,
+    pub runs: Vec<PipelineRun>,
+    pub rules: Vec<Rule>,
+    pub this_device_id: String,
+    pub peers: Vec<Device>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ClipboardPayload {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub png_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+struct Runtime {
+    entry: RegistryEntry,
+    store: Arc<Store>,
+    device_id: String,
+    node: Option<Node>,
+    join_code: String,
+}
+
+pub struct Manager {
+    data_dir: PathBuf,
+    networking: bool,
+    emit: EmitFn,
+    registry: std::sync::Mutex<Vec<RegistryEntry>>,
+    runtimes: Mutex<HashMap<String, Runtime>>,
+}
+
+pub fn this_platform() -> Platform {
+    if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else if cfg!(target_os = "windows") {
+        Platform::Windows
+    } else if cfg!(target_os = "ios") {
+        Platform::Ios
+    } else if cfg!(target_os = "linux") {
+        Platform::Linux
+    } else {
+        Platform::Unknown
+    }
+}
+
+pub fn device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| match this_platform() {
+            Platform::Macos => "Mac".into(),
+            Platform::Windows => "Windows PC".into(),
+            Platform::Ios => "iPhone".into(),
+            Platform::Linux => "Linux".into(),
+            Platform::Unknown => "Device".into(),
+        })
+}
+
+impl Manager {
+    /// `networking = false` keeps everything local (used by tests).
+    pub fn new(data_dir: PathBuf, networking: bool, emit: EmitFn) -> Arc<Manager> {
+        let registry: Vec<RegistryEntry> = std::fs::read(data_dir.join("workspaces.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Arc::new(Manager {
+            data_dir,
+            networking,
+            emit,
+            registry: std::sync::Mutex::new(registry),
+            runtimes: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn options(&self) -> NodeOptions {
+        NodeOptions {
+            device_name: device_name(),
+            platform: this_platform(),
+            relay: RelayChoice::Default,
+            enable_mdns: !cfg!(target_os = "ios"),
+        }
+    }
+
+    fn save_registry(&self) -> Result<()> {
+        let reg = self.registry.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        std::fs::create_dir_all(&self.data_dir)?;
+        sentfinder_core::atomic_write(
+            &self.data_dir.join("workspaces.json"),
+            &serde_json::to_vec_pretty(&reg)?,
+        )
+    }
+
+    fn remember(&self, entry: RegistryEntry) -> Result<()> {
+        {
+            let mut reg = self.registry.lock().unwrap_or_else(|e| e.into_inner());
+            reg.retain(|e| e.id != entry.id);
+            reg.insert(0, entry);
+        }
+        self.save_registry()
+    }
+
+    /// Default folder for platforms without a folder picker (iOS sandbox).
+    pub fn default_workspace_dir(&self, name: &str) -> PathBuf {
+        let safe: String = name
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect();
+        self.data_dir.join("workspaces").join(if safe.is_empty() { "Workspace".into() } else { safe })
+    }
+
+    pub async fn list(&self) -> Vec<WorkspaceSummary> {
+        let reg = self.registry.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let runtimes = self.runtimes.lock().await;
+        reg.into_iter()
+            .filter(|e| e.path.join(".sentfinder/workspace.json").exists())
+            .map(|e| match runtimes.get(&e.id) {
+                Some(rt) => summary_of(rt),
+                None => {
+                    let lan = Store::open(&e.path)
+                        .and_then(|s| s.workspace())
+                        .map(|w| w.lan_code)
+                        .unwrap_or_default();
+                    WorkspaceSummary {
+                        id: e.id.clone(),
+                        name: e.name.clone(),
+                        path: e.path.display().to_string(),
+                        role: e.role.clone(),
+                        lan_code: lan,
+                        join_code: String::new(),
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Create (or re-open) a hosted workspace in `path`.
+    pub async fn create(self: &Arc<Self>, path: &str, name: Option<String>) -> Result<WorkspaceSummary> {
+        let name = name.filter(|n| !n.trim().is_empty());
+        let root = if path.trim().is_empty() {
+            self.default_workspace_dir(name.as_deref().unwrap_or("Workspace"))
+        } else {
+            PathBuf::from(path)
+        };
+        std::fs::create_dir_all(&root)?;
+        let device_id = sentfinder_net::local_device_id(&root)?;
+        let store = if root.join(".sentfinder/workspace.json").exists() {
+            Store::open(&root)?
+        } else {
+            let name = name.unwrap_or_else(|| {
+                root.file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Workspace".into())
+            });
+            Store::init(
+                &root,
+                name.as_str(),
+                Device {
+                    id: device_id.clone(),
+                    name: device_name(),
+                    platform: this_platform(),
+                    connection: ConnectionMode::Local,
+                    ping_ms: Some(0),
+                    last_seen_timestamp: 0,
+                    is_host: true,
+                },
+            )?
+        };
+        let ws = store.workspace()?;
+        let role = if ws.host_device_id == device_id || Node::saved_ticket(&root).is_none() {
+            Role::Host
+        } else {
+            Role::Client
+        };
+        let entry = RegistryEntry { id: ws.id.clone(), name: ws.name.clone(), path: root, role };
+        self.remember(entry.clone())?;
+        self.start(entry).await
+    }
+
+    /// Join with an `sf1:` universal code or an `SF-1234` LAN code into `path`.
+    pub async fn join(self: &Arc<Self>, code: &str, path: &str) -> Result<WorkspaceSummary> {
+        if !self.networking {
+            bail!("networking is disabled");
+        }
+        let code = code.trim();
+        let ticket = if code.to_ascii_lowercase().starts_with("sf1:") {
+            JoinTicket::decode(code)?
+        } else if code.to_ascii_uppercase().starts_with("SF-") {
+            sentfinder_net::resolve_lan_code(code, Duration::from_secs(8))
+                .await
+                .with_context(|| format!("couldn't find {code} on this network — use the sf1: code instead"))?
+        } else {
+            bail!("that doesn't look like a SentFinder code (sf1:… or SF-1234)");
+        };
+        let root = if path.trim().is_empty() {
+            self.default_workspace_dir(&ticket.workspace_name)
+        } else {
+            PathBuf::from(path)
+        };
+        std::fs::create_dir_all(&root)?;
+        if let Some(rt) = self.runtimes.lock().await.remove(&ticket.workspace_id) {
+            if let Some(n) = rt.node {
+                n.shutdown().await;
+            }
+        }
+        let (node, store) = Node::join(&ticket, &root, self.options()).await?;
+        let device_id = node.endpoint_id();
+        let ws = store.workspace()?;
+        let entry = RegistryEntry { id: ws.id.clone(), name: ws.name.clone(), path: root, role: Role::Client };
+        self.remember(entry.clone())?;
+        let rt = Runtime { entry, store, device_id, node: Some(node.clone()), join_code: ticket.encode()? };
+        let summary = summary_of(&rt);
+        self.runtimes.lock().await.insert(ws.id.clone(), rt);
+        self.forward_events(ws.id.clone(), node);
+        Ok(summary)
+    }
+
+    /// Ensure a registered workspace is loaded; networking starts in the background.
+    async fn start(self: &Arc<Self>, entry: RegistryEntry) -> Result<WorkspaceSummary> {
+        if let Some(rt) = self.runtimes.lock().await.get(&entry.id) {
+            return Ok(summary_of(rt));
+        }
+        let store = Arc::new(Store::open(&entry.path)?);
+        let device_id = sentfinder_net::local_device_id(&entry.path)?;
+        let join_code = match entry.role {
+            Role::Client => Node::saved_ticket(&entry.path).and_then(|t| t.encode().ok()).unwrap_or_default(),
+            Role::Host => String::new(),
+        };
+        let rt = Runtime { entry: entry.clone(), store, device_id, node: None, join_code };
+        let summary = summary_of(&rt);
+        self.runtimes.lock().await.insert(entry.id.clone(), rt);
+        if self.networking {
+            let me = self.clone();
+            tokio::spawn(async move { me.connect_loop(entry).await });
+        }
+        Ok(summary)
+    }
+
+    /// Start the P2P node; clients retry until the host is reachable.
+    async fn connect_loop(self: Arc<Self>, entry: RegistryEntry) {
+        let mut delay = Duration::from_secs(3);
+        loop {
+            let store = match self.runtimes.lock().await.get(&entry.id) {
+                Some(rt) if rt.node.is_none() => rt.store.clone(),
+                _ => return, // already connected or workspace closed
+            };
+            let result: Result<(Node, String)> = async {
+                match entry.role {
+                    Role::Host => {
+                        let node = Node::host(store, self.options()).await?;
+                        let code = node.ticket().await?.encode()?;
+                        Ok((node, code))
+                    }
+                    Role::Client => {
+                        let ticket = Node::saved_ticket(&entry.path)
+                            .ok_or_else(|| anyhow!("no saved join ticket"))?;
+                        let (node, _) = Node::join(&ticket, &entry.path, self.options()).await?;
+                        Ok((node, ticket.encode()?))
+                    }
+                }
+            }
+            .await;
+            match result {
+                Ok((node, code)) => {
+                    if let Some(rt) = self.runtimes.lock().await.get_mut(&entry.id) {
+                        rt.node = Some(node.clone());
+                        rt.join_code = code;
+                    }
+                    self.forward_events(entry.id.clone(), node);
+                    (self.emit)("sf://state", json!({ "workspace_id": entry.id }));
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!("workspace {} offline: {e:#}; retrying in {delay:?}", entry.name);
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(60));
+                }
+            }
+        }
+    }
+
+    fn forward_events(&self, workspace_id: String, node: Node) {
+        let emit = self.emit.clone();
+        let mut rx = node.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(NodeEvent::FeedAppended(event)) => {
+                        emit("sf://feed", json!({ "workspace_id": workspace_id, "event": event }));
+                        emit("sf://state", json!({ "workspace_id": workspace_id }));
+                    }
+                    Ok(NodeEvent::FileSynced(_)) => emit("sf://state", json!({ "workspace_id": workspace_id })),
+                    Ok(NodeEvent::PeersChanged(devices)) => {
+                        emit("sf://peers", json!({ "workspace_id": workspace_id, "devices": devices }))
+                    }
+                    Ok(NodeEvent::ApprovalRequested(approval)) => {
+                        emit("sf://approval", json!({ "workspace_id": workspace_id, "approval": approval }))
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    /// Load every registered workspace (called at app launch).
+    pub async fn start_all(self: &Arc<Self>) {
+        let reg = self.registry.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for e in reg {
+            if e.path.join(".sentfinder/workspace.json").exists() {
+                if let Err(err) = self.start(e.clone()).await {
+                    tracing::warn!("could not open {}: {err:#}", e.path.display());
+                }
+            }
+        }
+    }
+
+    pub async fn open(self: &Arc<Self>, id: &str) -> Result<WorkspaceState> {
+        let entry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| anyhow!("unknown workspace {id}"))?;
+        self.start(entry.clone()).await?;
+        self.remember(entry)?; // most-recent first
+        self.state(id).await
+    }
+
+    async fn handle(&self, id: &str) -> Result<(Arc<Store>, String, Option<Node>)> {
+        let rts = self.runtimes.lock().await;
+        let rt = rts.get(id).ok_or_else(|| anyhow!("workspace {id} is not open"))?;
+        Ok((rt.store.clone(), rt.device_id.clone(), rt.node.clone()))
+    }
+
+    pub async fn workspace_root(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.handle(id).await?.0.root().to_path_buf())
+    }
+
+    pub async fn state(&self, id: &str) -> Result<WorkspaceState> {
+        let (store, device_id, node) = self.handle(id).await?;
+        let summary = summary_of(self.runtimes.lock().await.get(id).ok_or_else(|| anyhow!("closed"))?);
+        Ok(WorkspaceState {
+            summary,
+            workspace: store.workspace()?,
+            tasks: store.list_tasks()?,
+            approvals: store.list_approvals()?,
+            pipelines: store.load_pipelines()?,
+            runs: store.list_runs()?,
+            rules: store.load_rules()?,
+            this_device_id: device_id,
+            peers: match node {
+                Some(n) => n.peers().await,
+                None => vec![],
+            },
+        })
+    }
+
+    fn user(&self) -> String {
+        format!("user@{}", device_name())
+    }
+
+    fn changed(&self, id: &str) {
+        (self.emit)("sf://state", json!({ "workspace_id": id }));
+    }
+
+    pub async fn read_feed(&self, id: &str, since: Option<i64>, limit: Option<usize>) -> Result<Vec<FeedEvent>> {
+        self.handle(id).await?.0.read_feed(since, limit)
+    }
+
+    pub async fn post_message(&self, id: &str, text: &str, attachments: Vec<String>) -> Result<FeedEvent> {
+        let (store, dev, _) = self.handle(id).await?;
+        let ev = store.post_message(&self.user(), &dev, text, attachments, this_platform())?;
+        self.changed(id);
+        Ok(ev)
+    }
+
+    pub async fn import_attachment(&self, id: &str, path: &str) -> Result<String> {
+        self.handle(id).await?.0.import_attachment(path)
+    }
+
+    pub async fn save_attachment_base64(&self, id: &str, b64: &str, ext: &str) -> Result<String> {
+        let b64 = b64.split_once("base64,").map(|(_, d)| d).unwrap_or(b64);
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).context("invalid base64")?;
+        self.handle(id).await?.0.save_attachment_bytes(&bytes, ext)
+    }
+
+    pub async fn attachment_path(&self, id: &str, attachment_id: &str) -> Result<String> {
+        Ok(self.handle(id).await?.0.attachment_path(attachment_id)?.display().to_string())
+    }
+
+    pub async fn read_report(&self, id: &str, rel: &str) -> Result<String> {
+        let rel = rel.trim_start_matches(".sentfinder/");
+        let bytes = self.handle(id).await?.0.read_rel(rel)?;
+        Ok(String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    pub async fn set_security(&self, id: &str, safety_gate: Option<bool>, quick_routing: Option<bool>) -> Result<WorkspaceFile> {
+        let ws = self.handle(id).await?.0.update_workspace(|w| {
+            if let Some(g) = safety_gate {
+                w.security.safety_gate = g;
+            }
+            if let Some(q) = quick_routing {
+                w.security.quick_routing = q;
+            }
+        })?;
+        self.changed(id);
+        Ok(ws)
+    }
+
+    pub async fn decide_approval(&self, id: &str, approval_id: &str, approve: bool) -> Result<ApprovalRequest> {
+        let a = self.handle(id).await?.0.decide_approval(approval_id, approve, &self.user())?;
+        self.changed(id);
+        Ok(a)
+    }
+
+    pub async fn save_rules(&self, id: &str, rules: Vec<Rule>) -> Result<()> {
+        self.handle(id).await?.0.save_rules(&rules)?;
+        self.changed(id);
+        Ok(())
+    }
+
+    pub async fn save_pipelines(&self, id: &str, pipelines: Vec<Pipeline>) -> Result<()> {
+        self.handle(id).await?.0.save_pipelines(&pipelines)?;
+        self.changed(id);
+        Ok(())
+    }
+
+    pub async fn trigger_pipeline(&self, id: &str, pipeline_id: &str, input: &str) -> Result<PipelineRun> {
+        let run = self.handle(id).await?.0.trigger_pipeline(pipeline_id, input, &self.user())?;
+        self.changed(id);
+        Ok(run)
+    }
+
+    pub async fn digest(&self, id: &str) -> Result<LilFinderDigest> {
+        let (store, dev, _) = self.handle(id).await?;
+        store.get_lil_finder_digest(&dev, now_ms())
+    }
+
+    pub async fn mark_caught_up(&self, id: &str) -> Result<()> {
+        let (store, dev, _) = self.handle(id).await?;
+        // Make sure this device has a record to stamp (e.g. a client that never pinged yet).
+        let ws = store.workspace()?;
+        if !ws.devices.iter().any(|d| d.id == dev) {
+            store.upsert_device(Device {
+                id: dev.clone(),
+                name: device_name(),
+                platform: this_platform(),
+                connection: ConnectionMode::Local,
+                ping_ms: Some(0),
+                last_seen_timestamp: 0,
+                is_host: false,
+            })?;
+        }
+        store.mark_seen(&dev, now_ms())?;
+        self.changed(id);
+        Ok(())
+    }
+
+    pub async fn join_code(&self, id: &str) -> Result<String> {
+        let rts = self.runtimes.lock().await;
+        let rt = rts.get(id).ok_or_else(|| anyhow!("workspace {id} is not open"))?;
+        if rt.join_code.is_empty() {
+            bail!("still connecting to the P2P network — the join code appears in a moment");
+        }
+        Ok(rt.join_code.clone())
+    }
+
+    /// Quick-Drop: save the clipboard image (if any) and dispatch it to `agent`.
+    pub async fn quick_drop_send(
+        &self,
+        id: &str,
+        agent: &str,
+        prompt: &str,
+        png_base64: Option<String>,
+        text: Option<String>,
+    ) -> Result<FeedEvent> {
+        let mut attachments = vec![];
+        if let Some(b64) = png_base64.filter(|s| !s.is_empty()) {
+            attachments.push(self.save_attachment_base64(id, &b64, "png").await?);
+        }
+        let agent = agent.trim().trim_start_matches('@');
+        if agent.is_empty() {
+            bail!("pick an agent");
+        }
+        let mut body = format!("@{agent} {}", prompt.trim()).trim().to_string();
+        if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+            body.push_str("\n\n");
+            body.push_str(t.trim());
+        }
+        self.post_message(id, &body, attachments).await
+    }
+
+    pub async fn shutdown(&self) {
+        let mut rts = self.runtimes.lock().await;
+        for (_, rt) in rts.drain() {
+            if let Some(n) = rt.node {
+                n.shutdown().await;
+            }
+        }
+    }
+}
+
+fn summary_of(rt: &Runtime) -> WorkspaceSummary {
+    let lan_code = rt.store.workspace().map(|w| w.lan_code).unwrap_or_default();
+    WorkspaceSummary {
+        id: rt.entry.id.clone(),
+        name: rt.entry.name.clone(),
+        path: rt.entry.path.display().to_string(),
+        role: rt.entry.role.clone(),
+        lan_code,
+        join_code: rt.join_code.clone(),
+    }
+}
+
+/// QR code (SVG) for a join code.
+pub fn qr_svg(code: &str) -> Result<String> {
+    use qrcode::render::svg;
+    let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| anyhow!("qr: {e}"))?;
+    Ok(qr
+        .render::<svg::Color>()
+        .min_dimensions(240, 240)
+        .dark_color(svg::Color("#0A2540"))
+        .light_color(svg::Color("#FFFFFF"))
+        .build())
+}
+
+/// Read the system clipboard: image first (as PNG), then text.
+#[cfg(desktop)]
+pub fn read_clipboard() -> Result<ClipboardPayload> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| anyhow!("clipboard unavailable: {e}"))?;
+    if let Ok(img) = cb.get_image() {
+        let png = encode_png(img.width as u32, img.height as u32, &img.bytes)?;
+        return Ok(ClipboardPayload {
+            kind: "image",
+            png_base64: Some(base64::engine::general_purpose::STANDARD.encode(png)),
+            text: None,
+        });
+    }
+    if let Ok(t) = cb.get_text() {
+        if !t.trim().is_empty() {
+            return Ok(ClipboardPayload { kind: "text", png_base64: None, text: Some(t) });
+        }
+    }
+    Ok(ClipboardPayload { kind: "empty", png_base64: None, text: None })
+}
+
+#[cfg(mobile)]
+pub fn read_clipboard() -> Result<ClipboardPayload> {
+    Ok(ClipboardPayload { kind: "empty", png_base64: None, text: None })
+}
+
+/// Encode RGBA8 pixels as PNG.
+#[cfg(desktop)]
+pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    if rgba.len() != (width as usize) * (height as usize) * 4 {
+        bail!("clipboard image has unexpected size");
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, width, height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header()?;
+        w.write_image_data(rgba)?;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    fn manager() -> (tempfile::TempDir, Arc<Manager>, Arc<StdMutex<Vec<String>>>) {
+        let d = tempfile::tempdir().unwrap();
+        let log = Arc::new(StdMutex::new(Vec::new()));
+        let l2 = log.clone();
+        let emit: EmitFn = Arc::new(move |name, _| l2.lock().unwrap().push(name.to_string()));
+        let m = Manager::new(d.path().join("appdata"), false, emit);
+        (d, m, log)
+    }
+
+    #[tokio::test]
+    async fn create_post_digest_catch_up() {
+        let (d, m, log) = manager();
+        let root = d.path().join("MyApp");
+        let s = m.create(root.to_str().unwrap(), None).await.unwrap();
+        assert_eq!(s.name, "MyApp");
+        assert_eq!(s.role, Role::Host);
+        assert!(s.lan_code.starts_with("SF-"));
+        assert_eq!(m.list().await.len(), 1);
+
+        let png = encode_png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let ev = m.quick_drop_send(&s.id, "@hermes", "Review this UI screenshot", Some(b64), None).await.unwrap();
+        assert_eq!(ev.to_agents, vec!["hermes".to_string()]);
+        assert_eq!(ev.attachments.len(), 1);
+        let p = m.attachment_path(&s.id, &ev.attachments[0]).await.unwrap();
+        assert_eq!(std::fs::read(p).unwrap(), png);
+
+        let digest = m.digest(&s.id).await.unwrap();
+        assert!(digest.greeting.contains("MyApp"));
+        assert_eq!(digest.new_attachments.len(), 1);
+        m.mark_caught_up(&s.id).await.unwrap();
+        let after = m.digest(&s.id).await.unwrap();
+        assert!(after.new_attachments.is_empty());
+
+        let st = m.state(&s.id).await.unwrap();
+        assert!(st.workspace.security.safety_gate);
+        let ws = m.set_security(&s.id, Some(false), None).await.unwrap();
+        assert!(!ws.security.safety_gate);
+        assert!(log.lock().unwrap().iter().any(|e| e == "sf://state"));
+
+        // Registry survives a restart; re-opening the same folder doesn't create a new workspace.
+        let m2 = Manager::new(d.path().join("appdata"), false, Arc::new(|_, _| {}));
+        assert_eq!(m2.list().await[0].id, s.id);
+        let again = m2.create(root.to_str().unwrap(), Some("Other".into())).await.unwrap();
+        assert_eq!(again.id, s.id);
+        let st2 = m2.open(&s.id).await.unwrap();
+        assert_eq!(st2.summary.name, "MyApp");
+    }
+
+    #[test]
+    fn qr_is_svg() {
+        let svg = qr_svg("sf1:abcdefghijklmnopqrstuvwxyz234567").unwrap();
+        assert!(svg.contains("<svg"));
+    }
+
+    #[test]
+    fn png_size_checked() {
+        assert!(encode_png(2, 2, &[0; 4]).is_err());
+    }
+}

@@ -428,25 +428,9 @@ impl Store {
                 let ext = a.rsplit('.').next().unwrap_or("");
                 is_image_ext(ext)
             });
-        let kind = if image_like && text.trim().is_empty()
-            || image_like && attachments.len() == 1 && text.trim().is_empty()
-        {
-            FeedKind::Image
-        } else if image_like && text.trim().is_empty() {
-            FeedKind::Image
-        } else if image_like
-            && attachments
-                .iter()
-                .any(|a| is_image_ext(a.rsplit('.').next().unwrap_or("")))
-            && (text.trim().is_empty() || mentions.is_empty() && text.len() < 4)
-        {
-            FeedKind::Image
-        } else if image_like {
-            // still Image when attachments are images (spec: Image kind if attachments are images)
-            FeedKind::Image
-        } else {
-            FeedKind::Message
-        };
+        // Spec: a post whose attachments are all images is an Image event (drives the
+        // ImageDropped rule trigger); everything else is a Message.
+        let kind = if image_like { FeedKind::Image } else { FeedKind::Message };
         let ev = FeedEvent {
             id: Self::new_event_id(),
             ts: now_ms(),

@@ -1,1 +1,311 @@
-fn main() {}
+//! `sentfinder` — CLI + MCP server for SentFinder workspaces.
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use sentfinder_cli::mcp::{McpServer, serve_stdio};
+use sentfinder_cli::{device_id, device_name, this_platform};
+use sentfinder_core::{ConnectionMode, Device, JoinTicket, Store, now_ms};
+use sentfinder_net::{Node, NodeEvent, NodeOptions, RelayChoice};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(name = "sentfinder", version, about = "Connect AI coding agents across machines (iroh P2P, zero cloud)")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create a workspace in DIR (initialises DIR/.sentfinder)
+    Init {
+        dir: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Run the P2P sync node for DIR (host, or reconnect as client if DIR was joined)
+    Serve {
+        dir: PathBuf,
+        #[command(flatten)]
+        net: NetArgs,
+    },
+    /// Join a workspace with an sf1: code or a SF-1234 LAN code, syncing into DIR
+    Join {
+        code: String,
+        dir: PathBuf,
+        #[command(flatten)]
+        net: NetArgs,
+    },
+    /// Print the join codes of a workspace that `serve` is hosting
+    Ticket { dir: PathBuf },
+    /// Post a message to the feed
+    Send {
+        dir: PathBuf,
+        #[arg(long = "as", default_value = "user")]
+        as_agent: String,
+        text: String,
+    },
+    /// Show the feed (or an agent's inbox)
+    Feed {
+        dir: PathBuf,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// List tasks
+    Tasks { dir: PathBuf },
+    /// Approve (or --reject) a pending approval
+    Approve {
+        dir: PathBuf,
+        approval_id: String,
+        #[arg(long)]
+        reject: bool,
+    },
+    /// Lil Finder catch-up digest for this device
+    Digest {
+        dir: PathBuf,
+        #[arg(long)]
+        mark_seen: bool,
+    },
+    /// Run the MCP server for an agent (stdio by default, or --sse 127.0.0.1:7391)
+    Mcp {
+        dir: PathBuf,
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        sse: Option<SocketAddr>,
+    },
+}
+
+#[derive(clap::Args, Clone)]
+struct NetArgs {
+    /// Relay: "default" (iroh public relays), "disabled", or an https:// URL of your own relay
+    #[arg(long, default_value = "default")]
+    relay: String,
+    /// Disable LAN-code advertising/discovery over mDNS
+    #[arg(long)]
+    no_mdns: bool,
+}
+
+impl NetArgs {
+    fn options(&self) -> NodeOptions {
+        NodeOptions {
+            device_name: device_name(),
+            platform: this_platform(),
+            relay: match self.relay.as_str() {
+                "default" => RelayChoice::Default,
+                "disabled" | "none" => RelayChoice::Disabled,
+                url => RelayChoice::Custom(url.to_string()),
+            },
+            enable_mdns: !self.no_mdns,
+        }
+    }
+}
+
+const HOST_TICKET: &str = ".sentfinder/local/host_ticket.txt";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let is_mcp = matches!(cli.cmd, Cmd::Mcp { .. });
+    // stdout belongs to the MCP protocol: logs always go to stderr.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| if is_mcp { "warn".into() } else { "info,iroh=warn".into() }),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    match cli.cmd {
+        Cmd::Init { dir, name } => init(&dir, name),
+        Cmd::Serve { dir, net } => serve(&dir, net).await,
+        Cmd::Join { code, dir, net } => join(&code, &dir, net).await,
+        Cmd::Ticket { dir } => {
+            let t = std::fs::read_to_string(dir.join(HOST_TICKET))
+                .context("no ticket yet: start hosting with `sentfinder serve <dir>` first")?;
+            let ws = Store::open(&dir)?.workspace()?;
+            println!("LAN code:       {}", ws.lan_code);
+            println!("Universal code: {}", t.trim());
+            Ok(())
+        }
+        Cmd::Send { dir, as_agent, text } => {
+            let store = Store::open(&dir)?;
+            let author = author_for(&as_agent);
+            let ev = store.post_message(&author, &device_id(&dir)?, &text, vec![], this_platform())?;
+            println!("posted {} → {:?}", ev.id, ev.to_agents);
+            Ok(())
+        }
+        Cmd::Feed { dir, agent, limit } => {
+            let store = Store::open(&dir)?;
+            let events = match agent {
+                Some(a) => store.inbox(&a)?.0,
+                None => store.read_feed(None, None)?,
+            };
+            let skip = events.len().saturating_sub(limit);
+            for e in events.into_iter().skip(skip) {
+                println!("{} [{:?}] {}: {}", fmt_ts(e.ts), e.kind, e.author, e.text);
+            }
+            Ok(())
+        }
+        Cmd::Tasks { dir } => {
+            for t in Store::open(&dir)?.list_tasks()? {
+                println!("{}  {:<16} @{:<8} {}", t.id, format!("{:?}", t.status), t.assigned_to, t.title);
+            }
+            Ok(())
+        }
+        Cmd::Approve { dir, approval_id, reject } => {
+            let store = Store::open(&dir)?;
+            let a = store.decide_approval(&approval_id, !reject, &author_for("user"))?;
+            println!("{} → {:?}", a.id, a.status);
+            Ok(())
+        }
+        Cmd::Digest { dir, mark_seen } => {
+            let store = Store::open(&dir)?;
+            let me = device_id(&dir)?;
+            let d = store.get_lil_finder_digest(&me, now_ms())?;
+            println!("{}", d.greeting);
+            println!("{}", d.headline);
+            for c in &d.completed {
+                println!("  ✔ {} (@{}): {}", c.title, c.agent, c.highlights.join(" · "));
+            }
+            for a in &d.new_attachments {
+                println!("  🖼  {} from {}", a.id, a.author);
+            }
+            for r in &d.new_reports {
+                println!("  📄 {}", r.path);
+            }
+            if !d.pending_approvals.is_empty() {
+                println!("  ⚠ {} approval(s) need your attention:", d.pending_approvals.len());
+                for p in &d.pending_approvals {
+                    println!("    {}  {} → @{}: {}", p.id, p.requested_by, p.target_agent, p.action.description);
+                }
+            }
+            if mark_seen {
+                store.mark_seen(&me, now_ms())?;
+            }
+            Ok(())
+        }
+        Cmd::Mcp { dir, agent, sse } => {
+            let server = Arc::new(McpServer::open(dir, &agent)?);
+            match sse {
+                Some(addr) => sentfinder_cli::sse::serve(server, addr).await,
+                None => serve_stdio(server).await,
+            }
+        }
+    }
+}
+
+fn author_for(who: &str) -> String {
+    let who = who.trim_start_matches('@');
+    if who == "user" { format!("user@{}", device_name()) } else { who.to_ascii_lowercase() }
+}
+
+fn init(dir: &Path, name: Option<String>) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if dir.join(".sentfinder/workspace.json").exists() {
+        bail!("{} is already a SentFinder workspace", dir.display());
+    }
+    let name = name.unwrap_or_else(|| {
+        dir.canonicalize()
+            .ok()
+            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "Workspace".into())
+    });
+    let me = Device {
+        id: device_id(dir)?,
+        name: device_name(),
+        platform: this_platform(),
+        connection: ConnectionMode::Local,
+        ping_ms: Some(0),
+        last_seen_timestamp: 0,
+        is_host: true,
+    };
+    let store = Store::init(dir, name.as_str(), me)?;
+    let ws = store.workspace()?;
+    println!("Created workspace \"{}\" ({})", ws.name, ws.id);
+    println!("LAN code: {}", ws.lan_code);
+    println!("Run `sentfinder serve {}` to start hosting and get the universal join code.", dir.display());
+    Ok(())
+}
+
+async fn serve(dir: &Path, net: NetArgs) -> Result<()> {
+    let store = Arc::new(Store::open(dir)?);
+    let me = device_id(dir)?;
+    let ws = store.workspace()?;
+    let node = if ws.host_device_id == me || Node::saved_ticket(dir).is_none() {
+        let node = Node::host(store.clone(), net.options()).await?;
+        let ticket = node.ticket().await?.encode()?;
+        std::fs::write(dir.join(HOST_TICKET), &ticket)?;
+        println!("Hosting \"{}\"", ws.name);
+        println!("LAN code:       {}", ws.lan_code);
+        println!("Universal code: {ticket}");
+        node
+    } else {
+        let ticket = Node::saved_ticket(dir).expect("checked above");
+        println!("Reconnecting to \"{}\" host {}", ticket.workspace_name, short(&ticket.endpoint_id));
+        Node::join(&ticket, dir, net.options()).await?.0
+    };
+    run_until_ctrl_c(node).await
+}
+
+async fn join(code: &str, dir: &Path, net: NetArgs) -> Result<()> {
+    let ticket = resolve_code(code).await?;
+    std::fs::create_dir_all(dir)?;
+    println!("Joining \"{}\" via host {} …", ticket.workspace_name, short(&ticket.endpoint_id));
+    let (node, store) = Node::join(&ticket, dir, net.options()).await?;
+    println!("Joined. Syncing {} (Ctrl-C to stop; `sentfinder serve {}` to resume later)", store.sf_dir().display(), dir.display());
+    run_until_ctrl_c(node).await
+}
+
+async fn resolve_code(code: &str) -> Result<JoinTicket> {
+    let code = code.trim();
+    if code.to_ascii_lowercase().starts_with("sf1:") {
+        return JoinTicket::decode(code);
+    }
+    if code.to_ascii_uppercase().starts_with("SF-") {
+        println!("Looking for {code} on the local network …");
+        return sentfinder_net::resolve_lan_code(code, Duration::from_secs(10)).await;
+    }
+    bail!("unrecognised code: expected sf1:… or SF-1234")
+}
+
+async fn run_until_ctrl_c(node: Node) -> Result<()> {
+    let mut rx = node.subscribe();
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            ev = rx.recv() => match ev {
+                Ok(NodeEvent::FeedAppended(e)) => println!("{} {}: {}", fmt_ts(e.ts), e.author, e.text),
+                Ok(NodeEvent::FileSynced(p)) => println!("synced {p}"),
+                Ok(NodeEvent::PeersChanged(peers)) => {
+                    let list: Vec<String> = peers.iter().map(|d| format!("{} [{}{}]", d.name, d.connection.ui_label(),
+                        d.ping_ms.map(|p| format!(" {p}ms")).unwrap_or_default())).collect();
+                    println!("peers: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
+                }
+                Ok(NodeEvent::ApprovalRequested(a)) => println!(
+                    "⚠ approval needed {}: {} asks @{} to {:?} {} — run `sentfinder approve <dir> {}`",
+                    a.id, a.requested_by, a.target_agent, a.action.kind, a.action.command.clone().unwrap_or_default(), a.id),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+    }
+    println!("shutting down …");
+    node.shutdown().await;
+    Ok(())
+}
+
+fn short(id: &str) -> &str {
+    &id[..id.len().min(10)]
+}
+
+fn fmt_ts(ms: i64) -> String {
+    let secs = ms / 1000;
+    let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
+    format!("{h:02}:{m:02}:{s:02}Z")
+}

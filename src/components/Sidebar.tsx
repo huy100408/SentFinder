@@ -47,18 +47,27 @@ export function Sidebar({
       <div>
         <div className="text-xs text-[var(--muted)]">Universal Join Code</div>
         <button
-          className="mt-1 w-full truncate rounded-full bg-[var(--bubble)] px-3 py-1 text-left text-xs"
+          className="mt-1 w-full truncate rounded-full bg-[var(--bubble)] px-3 py-1 text-left text-xs disabled:opacity-60"
+          disabled={!join}
+          title={join || "Connecting to the P2P network…"}
           onClick={async () => {
             await navigator.clipboard.writeText(join);
             setCopied(true);
             setTimeout(() => setCopied(false), 1200);
           }}
         >
-          {copied ? "Copied" : join}
+          {copied ? "Copied" : join || "Connecting to the P2P network…"}
         </button>
         <button
-          className="mt-1 text-xs text-[var(--accent)]"
-          onClick={async () => setQr(await api.joinQrSvg(state.summary.id))}
+          className="mt-1 text-xs text-[var(--accent)] disabled:opacity-50"
+          disabled={!join}
+          onClick={async () => {
+            try {
+              setQr(await api.joinQrSvg(state.summary.id));
+            } catch (e) {
+              console.warn("QR unavailable", e);
+            }
+          }}
         >
           Show QR
         </button>

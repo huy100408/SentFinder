@@ -249,6 +249,21 @@ Lil Finder: `<img src="/lil-finder.png">` with onError → inline SVG fallback (
 smile, waving royal-blue arm), float/wave/bounce keyframes. Catch-up card on join/switch/reopen; docked
 buddy bottom-right; "Got it, thanks Lil Finder!" → mark_caught_up + dock with bounce.
 
+## 10b. Decisions made during the build
+- `RelayChoice::TestRelay(RelayMap)` exists only behind the `test-utils` feature: production relays
+  (`Default`, `Custom(url)`) always verify TLS; only the in-process test relay skips verification.
+- Joining never runs `Store::init` on the client: `Store::adopt` writes the host's `workspace.json`,
+  and `create_empty_layout` no longer creates `rules.json`/`pipelines.json`, so a fresh client can't
+  push empty, newer copies over the host's.
+- `last_seen_timestamp` means "last caught up" (Lil Finder). Connections and pings never touch it;
+  only `mark_seen` does. A device's first digest covers the last 24 h.
+- Per-peer writer tasks (channels) replace shared stream locks — no cross-peer deadlocks. Echo loops
+  are prevented by a SHA-256 `known` map plus no-op-write skipping in `Store::write_json`.
+- Only the host records link quality (connection mode, ping) in `workspace.json`; each device's own
+  view is live in `Node::peers()`.
+- Security toggles are host-authoritative (merge takes them from the host's copy).
+- Clients reconnect automatically with backoff; the join ticket is saved in `local/join_ticket.txt`.
+
 ## 11. Verification (parent runs these)
 `cargo check --workspace`, `cargo test --workspace`, `npm run build`, `npx vitest run`, plus
 `crates/sentfinder-net/tests/cross_network.rs`: host+client endpoints over a **local iroh relay**

@@ -16,12 +16,21 @@ import { QuickDrop } from "./components/QuickDrop";
 
 const LAST = "sf.lastWorkspace";
 
-export function App() {
+function isQuickDropWindow(): boolean {
   const params = new URLSearchParams(window.location.search);
-  if (params.get("window") === "quickdrop") {
-    return <QuickDrop />;
-  }
+  if (params.get("window") === "quickdrop") return true;
+  // Tauri exposes the window label synchronously; robust even if the query string is dropped.
+  const internals = window.__TAURI_INTERNALS__ as
+    | { metadata?: { currentWindow?: { label?: string } } }
+    | undefined;
+  return internals?.metadata?.currentWindow?.label === "quickdrop";
+}
 
+export function App() {
+  return isQuickDropWindow() ? <QuickDrop /> : <MainApp />;
+}
+
+function MainApp() {
   const [theme, setTheme] = useState<ThemeName>(() => loadTheme());
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [state, setState] = useState<WorkspaceState | null>(null);

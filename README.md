@@ -93,7 +93,7 @@ Star topology: clients connect to the host; the host relays frames to other clie
 | `approvals/<approval_id>.json` | yes | |
 | `pipeline_runs/<run_id>.json` | yes | |
 | `rules.json`, `pipelines.json` | yes | |
-| `local/` | **never** | `device.key`, `device.json`, sync cursors |
+| `local/` | **never** | `device.key` (this device's iroh identity), `join_ticket.txt` / `host_ticket.txt` |
 
 ## CLI
 
@@ -101,17 +101,23 @@ Binary: `sentfinder`
 
 ```
 sentfinder init <dir> [--name]
-sentfinder serve <dir>
-sentfinder join <code> <dir>          # sf1:… or SF-dddd
-sentfinder ticket <dir>
+sentfinder serve <dir> [--relay default|disabled|https://your-relay] [--no-mdns]
+sentfinder join <code> <dir> [--relay …] [--no-mdns]   # sf1:… or SF-dddd
+sentfinder ticket <dir>                                # codes of a running `serve`
 sentfinder send <dir> --as <agent> <text>
-sentfinder feed <dir> [--agent X] [--limit N]
+sentfinder feed <dir> [--agent X] [--limit N]          # --agent = that agent's inbox
+sentfinder tasks <dir>
 sentfinder approve <dir> <approval_id> [--reject]
-sentfinder digest <dir>
+sentfinder digest <dir> [--mark-seen]                  # Lil Finder catch-up in the terminal
 sentfinder mcp <dir> --agent <handle> [--sse 127.0.0.1:7391]
 ```
 
-`serve` hosts or rejoins as a client, runs sync until Ctrl-C, and prints the join ticket.
+`serve` hosts the workspace (or reconnects as a client if the folder was joined), keeps
+`.sentfinder/` in sync until Ctrl-C, and prints the LAN + universal join codes. Agents' MCP
+servers write to the local folder; the running app or `serve` daemon syncs it to every peer.
+
+**Headless machines:** on a box without the desktop app (CI runner, server), run
+`sentfinder serve <dir>` alongside your agent so its work reaches the others.
 
 ## MCP
 
@@ -154,9 +160,13 @@ Requires **Rust stable** and **Node 22+**.
 
 ```
 npm ci
-npm run tauri dev
-cargo test --workspace
+npm run tauri dev          # desktop app with hot reload
+npm run tauri build        # .msi/.exe (Windows) or .dmg/.app (macOS)
+cargo test --workspace     # includes the two-endpoint iroh cross-network test
+npx vitest run             # UI tests
 ```
+
+Windows needs the Visual Studio 2022 C++ Build Tools (MSVC); macOS needs Xcode command line tools.
 
 Release CLI: `cargo build --release -p sentfinder-cli`.
 
