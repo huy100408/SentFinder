@@ -34,12 +34,23 @@ export function mentionCandidates(
 ): string[] {
   const q = query.toLowerCase().replace(/^@/, "");
   const pool = Array.from(new Set([...BUILTIN, ...workspaceAgents.map((a) => a.toLowerCase())]));
-  return pool.filter((h) => h.startsWith(q) || h.includes(q));
+  return pool.filter((h) => h.includes(q)).sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || Number(workspaceAgents.some((h) => h.toLowerCase() === b)) - Number(workspaceAgents.some((h) => h.toLowerCase() === a)));
 }
 
 export function extractPartialMention(text: string, caret: number): { start: number; query: string } | null {
   const before = text.slice(0, caret);
   const m = before.match(/@([a-z0-9_-]*)$/i);
-  if (!m || m.index == null) return null;
+  if (!m || m.index == null || (m.index > 0 && /[\w.@-]/.test(before[m.index - 1]))) return null;
   return { start: m.index, query: m[1] };
+}
+
+export function mentionParts(text: string) {
+  return text.split(/(?<![\w.@-])(@[a-z0-9_-]+)/gi).map((value, i) => ({ value, mention: i % 2 === 1 }));
+}
+
+export function replaceMention(text: string, caret: number, handle: string) {
+  const current = extractPartialMention(text, caret);
+  if (!current) return null;
+  const before = `${text.slice(0, current.start)}@${handle} `;
+  return { text: before + text.slice(caret).replace(/^[a-z0-9_-]*[ \t]?/i, ""), caret: before.length };
 }

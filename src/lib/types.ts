@@ -265,3 +265,13 @@ export const CONNECTION_LABEL: Record<ConnectionMode, string> = {
   encrypted_relay: "Relay",
   offline: "Offline",
 };
+
+export interface LlmSettings { base_url: string; model: string; has_key: boolean; source: "env" | "file" | "none" }
+export interface LilFinderSummary { text: string; used_llm: boolean }
+export interface ChatMessage { role: "user" | "assistant"; content: string }
+export interface Assignment { agent: string; device: string; title: string; details: string }
+export interface LilFinderReply { text: string; assignments: Assignment[] }
+export interface LiveScreen {
+  device_id: string; device_name: string; agent: string | null; started_ms: number; updated_ms: number;
+  active: boolean; width: number; height: number; seq: number; note: string | null; frame_path: string; stale: boolean;
+}

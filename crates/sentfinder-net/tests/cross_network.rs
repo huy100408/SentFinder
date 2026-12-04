@@ -148,7 +148,7 @@ async fn cross_network_png_approval_pipeline_digest() -> Result<()> {
     // relay URL, exactly what an `sf1:` code carries when no LAN address is reachable.
     ticket.direct_addrs.clear();
     assert_eq!(ticket.relay_url.as_deref(), Some(relay_url.to_string().as_str()));
-    let ticket = sentfinder_core::JoinTicket::decode(&ticket.encode()?)?;
+    let ticket = sentfinder_core::JoinTicket::decode(&ticket.encode_legacy()?)?;
 
     let (client, client_store) =
         Node::join(&ticket, client_dir.path(), opts("client", Platform::Macos, map.clone())).await?;

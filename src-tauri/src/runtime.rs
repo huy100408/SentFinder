@@ -7,6 +7,8 @@ use sentfinder_core::{
     ApprovalRequest, ConnectionMode, Device, FeedEvent, JoinTicket, LilFinderDigest, Pipeline,
     PipelineRun, Platform, Rule, Store, Task, WorkspaceFile, now_ms,
 };
+use sentfinder_core::lilfinder::{self, Assignment, ChatReply, ChatTurn, Summary};
+use sentfinder_core::llm::{self, LlmConfig, LlmSettings};
 use sentfinder_net::{Node, NodeEvent, NodeOptions, RelayChoice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -79,6 +81,16 @@ pub struct Manager {
     emit: EmitFn,
     registry: std::sync::Mutex<Vec<RegistryEntry>>,
     runtimes: Mutex<HashMap<String, Runtime>>,
+    live: std::sync::Mutex<HashMap<String, sentfinder_live::LiveShare>>,
+}
+
+/// A live screen share as the UI sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveScreen {
+    #[serde(flatten)]
+    pub meta: sentfinder_live::LiveMeta,
+    pub frame_path: String,
+    pub stale: bool,
 }
 
 pub fn this_platform() -> Platform {
@@ -122,6 +134,7 @@ impl Manager {
             emit,
             registry: std::sync::Mutex::new(registry),
             runtimes: Mutex::new(HashMap::new()),
+            live: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -229,23 +242,29 @@ impl Manager {
         self.start(entry).await
     }
 
-    /// Join with an `sf1:` universal code or an `SF-1234` LAN code into `path`.
+    /// Join with an `sf2-`/`sf1:` universal code or an `SF-1234` LAN code into `path`.
     pub async fn join(self: &Arc<Self>, code: &str, path: &str) -> Result<WorkspaceSummary> {
         if !self.networking {
             bail!("networking is disabled");
         }
         let code = code.trim();
-        let ticket = if code.to_ascii_lowercase().starts_with("sf1:") {
+        let ticket = if JoinTicket::is_universal_code(code) {
             JoinTicket::decode(code)?
         } else if code.to_ascii_uppercase().starts_with("SF-") {
             sentfinder_net::resolve_lan_code(code, Duration::from_secs(8))
                 .await
-                .with_context(|| format!("couldn't find {code} on this network — use the sf1: code instead"))?
+                .with_context(|| format!("couldn't find {code} on this network — use the sf2- join code instead"))?
         } else {
-            bail!("that doesn't look like a SentFinder code (sf1:… or SF-1234)");
+            bail!("that doesn't look like a SentFinder code (sf2-… or SF-1234)");
         };
         let root = if path.trim().is_empty() {
-            self.default_workspace_dir(&ticket.workspace_name)
+            // Short sf2 codes carry no name; it arrives after authentication.
+            let name = if ticket.workspace_name.trim().is_empty() {
+                format!("Joined-{}", ticket.endpoint_id.chars().take(6).collect::<String>())
+            } else {
+                ticket.workspace_name.clone()
+            };
+            self.default_workspace_dir(&name)
         } else {
             PathBuf::from(path)
         };
@@ -341,7 +360,13 @@ impl Manager {
                         emit("sf://feed", json!({ "workspace_id": workspace_id, "event": event }));
                         emit("sf://state", json!({ "workspace_id": workspace_id }));
                     }
-                    Ok(NodeEvent::FileSynced(_)) => emit("sf://state", json!({ "workspace_id": workspace_id })),
+                    Ok(NodeEvent::FileSynced(path)) => {
+                        if path.starts_with("live/") {
+                            emit("sf://live", json!({ "workspace_id": workspace_id }));
+                        } else {
+                            emit("sf://state", json!({ "workspace_id": workspace_id }));
+                        }
+                    }
                     Ok(NodeEvent::PeersChanged(devices)) => {
                         emit("sf://peers", json!({ "workspace_id": workspace_id, "devices": devices }))
                     }
@@ -491,6 +516,48 @@ impl Manager {
         store.get_lil_finder_digest(&dev, now_ms())
     }
 
+    pub async fn get_llm_settings(&self) -> Result<LlmSettings> {
+        Ok(tokio::task::spawn_blocking(llm::get_settings).await?)
+    }
+
+    pub async fn save_llm_settings(&self, base_url: String, model: String, api_key: Option<String>) -> Result<LlmSettings> {
+        tokio::task::spawn_blocking(move || llm::save_settings(&base_url, &model, api_key)).await?
+    }
+
+    pub async fn lil_finder_summarize(&self, id: &str) -> Result<Summary> {
+        let (store, dev, _) = self.handle(id).await?;
+        tokio::task::spawn_blocking(move || {
+            let config = LlmConfig::load();
+            lilfinder::summarize(&store, &dev, now_ms(), config.as_ref())
+        }).await?
+    }
+
+    pub async fn lil_finder_chat(&self, id: &str, history: Vec<ChatTurn>, message: String) -> Result<ChatReply> {
+        let (store, dev, node) = self.handle(id).await?;
+        let peers = match node {
+            Some(node) => node.peers().await,
+            None => vec![],
+        };
+        tokio::task::spawn_blocking(move || {
+            let config = LlmConfig::load().context("Set an LLM API key in Settings to chat with Lil Finder")?;
+            lilfinder::chat(&store, &dev, &peers, history, message, &config)
+        }).await?
+    }
+
+    pub async fn lil_finder_dispatch(&self, id: &str, assignments: Vec<Assignment>) -> Result<Vec<Task>> {
+        let (store, dev, _) = self.handle(id).await?;
+        let author = self.user();
+        let has_assignments = !assignments.is_empty();
+        let result = tokio::task::spawn_blocking(move || {
+            lilfinder::dispatch(&store, &dev, &author, this_platform(), assignments)
+        }).await?;
+        // A Store error can occur after a task is written, so prompt the UI to refresh either way.
+        if has_assignments {
+            self.changed(id);
+        }
+        result
+    }
+
     pub async fn mark_caught_up(&self, id: &str) -> Result<()> {
         let (store, dev, _) = self.handle(id).await?;
         // Make sure this device has a record to stamp (e.g. a client that never pinged yet).
@@ -545,7 +612,70 @@ impl Manager {
         self.post_message(id, &body, attachments).await
     }
 
+    /// Live screen shares in a workspace (this device's and peers').
+    pub async fn list_live_screens(&self, id: &str) -> Result<Vec<LiveScreen>> {
+        let root = self.workspace_root(id).await?;
+        let now = now_ms();
+        let metas = tokio::task::spawn_blocking({
+            let root = root.clone();
+            move || sentfinder_live::list_live(&root)
+        })
+        .await??;
+        Ok(metas
+            .into_iter()
+            .map(|meta| LiveScreen {
+                frame_path: sentfinder_live::frame_path(&root, &meta.device_id).display().to_string(),
+                stale: !meta.active || meta.is_stale(now),
+                meta,
+            })
+            .collect())
+    }
+
+    /// Start sharing this device's primary screen into the workspace.
+    pub async fn start_live_share(&self, id: &str, interval_ms: Option<u64>, note: Option<String>) -> Result<()> {
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
+            return Ok(());
+        }
+        let (root, store, device_id) = {
+            let rts = self.runtimes.lock().await;
+            let rt = rts.get(id).ok_or_else(|| anyhow!("workspace not open"))?;
+            (rt.entry.path.clone(), rt.store.clone(), rt.device_id.clone())
+        };
+        let name = device_name();
+        let interval = interval_ms.unwrap_or(sentfinder_live::DEFAULT_INTERVAL_MS).clamp(500, 10_000);
+        let share = tokio::task::spawn_blocking({
+            let (root, device_id, name) = (root.clone(), device_id.clone(), name.clone());
+            move || sentfinder_live::LiveShare::start(root, device_id, name, None, interval, note)
+        })
+        .await??;
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), share);
+        let ev = store.post_message(&self.user(), &device_id, &format!("🔴 {name} is sharing its screen live"), vec![], this_platform())?;
+        (self.emit)("sf://feed", json!({ "workspace_id": id, "event": ev }));
+        (self.emit)("sf://live", json!({ "workspace_id": id }));
+        Ok(())
+    }
+
+    /// Stop this device's share (no-op when not sharing).
+    pub async fn stop_live_share(&self, id: &str) -> Result<()> {
+        let share = self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        let Some(share) = share else { return Ok(()) };
+        tokio::task::spawn_blocking(move || share.stop()).await?;
+        let (store, device_id) = {
+            let rts = self.runtimes.lock().await;
+            let rt = rts.get(id).ok_or_else(|| anyhow!("workspace not open"))?;
+            (rt.store.clone(), rt.device_id.clone())
+        };
+        let ev = store.post_message(&self.user(), &device_id, &format!("{} stopped sharing its screen", device_name()), vec![], this_platform())?;
+        (self.emit)("sf://feed", json!({ "workspace_id": id, "event": ev }));
+        (self.emit)("sf://live", json!({ "workspace_id": id }));
+        Ok(())
+    }
+
     pub async fn shutdown(&self) {
+        let shares: Vec<_> = self.live.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, s)| s).collect();
+        for s in shares {
+            let _ = tokio::task::spawn_blocking(move || s.stop()).await;
+        }
         let mut rts = self.runtimes.lock().await;
         for (_, rt) in rts.drain() {
             if let Some(n) = rt.node {

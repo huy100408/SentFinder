@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use sentfinder_cli::mcp::{McpServer, serve_stdio};
 use sentfinder_cli::{device_id, device_name, this_platform};
 use sentfinder_core::{ConnectionMode, Device, JoinTicket, Store, now_ms};
+use sentfinder_live::{DEFAULT_INTERVAL_MS, LiveShare};
 use sentfinder_net::{Node, NodeEvent, NodeOptions, RelayChoice};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ enum Cmd {
         #[command(flatten)]
         net: NetArgs,
     },
-    /// Join a workspace with an sf1: code or a SF-1234 LAN code, syncing into DIR
+    /// Join a workspace with an sf2- join code or a SF-1234 LAN code, syncing into DIR
     Join {
         code: String,
         dir: PathBuf,
@@ -101,6 +102,17 @@ enum Cmd {
         /// Agent command; the prompt is appended as its last argument
         #[arg(last = true, required = true)]
         command: Vec<String>,
+    },
+    /// Share the primary screen in this workspace until Ctrl-C
+    Live {
+        dir: PathBuf,
+        #[arg(long)]
+        agent: Option<String>,
+        /// Capture interval in milliseconds (effective minimum: 250)
+        #[arg(long, default_value_t = DEFAULT_INTERVAL_MS)]
+        interval_ms: u64,
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Run the MCP server for an agent (stdio by default, or --sse 127.0.0.1:7391)
     Mcp {
@@ -238,14 +250,36 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        Cmd::Live { dir, agent, interval_ms, note } => live(&dir, agent, interval_ms, note).await,
         Cmd::Mcp { dir, agent, sse } => {
             let server = Arc::new(McpServer::open(dir, &agent)?);
             match sse {
-                Some(addr) => sentfinder_cli::sse::serve(server, addr).await,
+                Some(addr) => tokio::select! {
+                    result = sentfinder_cli::sse::serve(server, addr) => result,
+                    signal = tokio::signal::ctrl_c() => Ok(signal?),
+                },
                 None => serve_stdio(server).await,
             }
         }
     }
+}
+
+async fn live(dir: &Path, agent: Option<String>, interval_ms: u64, note: Option<String>) -> Result<()> {
+    let store = Store::open(dir)?;
+    let id = device_id(dir)?;
+    let name = device_name();
+    let agent = agent.map(|handle| handle.trim().trim_start_matches('@').to_ascii_lowercase());
+    if agent.as_deref() == Some("") {
+        bail!("--agent must be a handle like hermes, codex or claude");
+    }
+    let share = LiveShare::start(dir.to_path_buf(), &id, &name, agent, interval_ms, note)?;
+    store.post_message("sentfinder", &id, &format!("🔴 {name} is sharing its screen live"), vec![], this_platform())?;
+    println!("Sharing {name}'s primary screen. Press Ctrl-C to stop.");
+    let signal = tokio::signal::ctrl_c().await;
+    share.stop();
+    store.post_message("sentfinder", &id, &format!("{name} stopped sharing its screen"), vec![], this_platform())?;
+    println!("Stopped sharing {name}'s primary screen.");
+    Ok(signal?)
 }
 
 fn author_for(who: &str) -> String {
@@ -304,7 +338,11 @@ async fn serve(dir: &Path, net: NetArgs) -> Result<()> {
 async fn join(code: &str, dir: &Path, net: NetArgs) -> Result<()> {
     let ticket = resolve_code(code).await?;
     std::fs::create_dir_all(dir)?;
-    println!("Joining \"{}\" via host {} …", ticket.workspace_name, short(&ticket.endpoint_id));
+    if ticket.workspace_name.is_empty() {
+        println!("Joining workspace via host {} …", short(&ticket.endpoint_id));
+    } else {
+        println!("Joining \"{}\" via host {} …", ticket.workspace_name, short(&ticket.endpoint_id));
+    }
     let (node, store) = Node::join(&ticket, dir, net.options()).await?;
     println!("Joined. Syncing {} (Ctrl-C to stop; `sentfinder serve {}` to resume later)", store.sf_dir().display(), dir.display());
     run_until_ctrl_c(node).await
@@ -312,14 +350,14 @@ async fn join(code: &str, dir: &Path, net: NetArgs) -> Result<()> {
 
 async fn resolve_code(code: &str) -> Result<JoinTicket> {
     let code = code.trim();
-    if code.to_ascii_lowercase().starts_with("sf1:") {
+    if JoinTicket::is_universal_code(code) {
         return JoinTicket::decode(code);
     }
     if code.to_ascii_uppercase().starts_with("SF-") {
         println!("Looking for {code} on the local network …");
         return sentfinder_net::resolve_lan_code(code, Duration::from_secs(10)).await;
     }
-    bail!("unrecognised code: expected sf1:… or SF-1234")
+    bail!("unrecognised code: expected sf2-… (or legacy sf1:…) or SF-1234")
 }
 
 async fn run_until_ctrl_c(node: Node) -> Result<()> {

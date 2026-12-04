@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Modal } from "./Surfaces";
 import * as api from "../lib/api";
 import type { Platform, Rule, RuleActionKind, TriggerKind } from "../lib/types";
 
@@ -44,9 +45,7 @@ export function RulesEditor({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="max-h-[80vh] w-[min(640px,92vw)] overflow-auto rounded-2xl bg-[var(--bg-elev)] p-6">
-        <h2 className="text-lg font-semibold">Rules</h2>
+    <Modal title="Rules" onClose={onClose} wide>
         <p className="text-sm text-[var(--muted)]">IF trigger THEN action</p>
         <div className="mt-4 space-y-4">
           {draft.map((r, i) => (
@@ -148,7 +147,6 @@ export function RulesEditor({
           </button>
           <button onClick={onClose}>Cancel</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Modal } from "./Surfaces";
 import * as api from "../lib/api";
 import type { Pipeline, PipelineStep, Platform } from "../lib/types";
 
@@ -63,9 +64,7 @@ export function PipelineBuilder({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="max-h-[80vh] w-[min(680px,92vw)] overflow-auto rounded-2xl bg-[var(--bg-elev)] p-6">
-        <h2 className="text-lg font-semibold">Pipelines</h2>
+    <Modal title="Pipelines" onClose={onClose} wide>
         {draft.map((p, pi) => (
           <div key={p.id} className="mt-4 rounded-2xl border border-[var(--border)] p-3">
             <input
@@ -172,7 +171,6 @@ export function PipelineBuilder({
           </button>
           <button onClick={onClose}>Cancel</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

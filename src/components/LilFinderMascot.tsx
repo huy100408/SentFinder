@@ -1,46 +1,25 @@
-import { useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 
-type Props = {
-  className?: string;
-  waving?: boolean;
-  bouncing?: boolean;
-};
-
-export function LilFinderMascot({ className = "h-16 w-16", waving = true, bouncing }: Props) {
-  const [broken, setBroken] = useState(false);
-  const motion = [waving ? "anim-float" : "", bouncing ? "anim-bounce" : ""].join(" ");
-
-  if (broken) {
-    return (
-      <svg
-        data-testid="lil-finder-fallback"
-        viewBox="0 0 64 64"
-        className={`${className} ${motion}`}
-        aria-label="Lil Finder"
-      >
-        <ellipse cx="32" cy="40" rx="18" ry="16" fill="#A8E1FF" />
-        <path d="M14 40 Q14 24 32 22 Q50 24 50 40 Q50 54 32 56 Q14 54 14 40Z" fill="#0A84FF" />
-        <clipPath id="lf-face">
-          <circle cx="32" cy="28" r="16" />
-        </clipPath>
-        <circle cx="32" cy="28" r="16" fill="#A8E1FF" />
-        <rect x="32" y="12" width="16" height="32" fill="#0A84FF" clipPath="url(#lf-face)" />
-        <circle cx="26" cy="26" r="2.2" fill="#111" />
-        <circle cx="38" cy="26" r="2.2" fill="#111" />
-        <path d="M26 34 Q32 38 38 34" stroke="#111" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-        <g className={waving ? "anim-wave" : ""}>
-          <path d="M48 36 Q58 28 56 18" stroke="#0A84FF" strokeWidth="5" fill="none" strokeLinecap="round" />
-        </g>
-      </svg>
-    );
-  }
-
-  return (
-    <img
-      src="/lil-finder.png"
-      alt="Lil Finder"
-      className={`${className} ${motion} object-contain`}
-      onError={() => setBroken(true)}
-    />
-  );
+export function LilFinderMascot({ className = "h-16 w-16", waving = true, bouncing = false, thinking = false }: { className?: string; waving?: boolean; bouncing?: boolean; thinking?: boolean }) {
+  const reduce = useReducedMotion();
+  return <motion.svg viewBox="0 0 72 72" role="img" aria-label={thinking ? "Lil Finder thinking" : "Lil Finder"} className={`sf-mascot ${className}`}
+    initial={bouncing && !reduce ? { scale: 0.75 } : false}
+    animate={reduce ? undefined : waving || thinking ? { scale: 1, y: [0, -3.5, 0] } : { scale: 1 }}
+    transition={{ y: { duration: thinking ? 1.4 : 3.6, repeat: Infinity, ease: "easeInOut" }, scale: { type: "spring", stiffness: 270, damping: 17 } }}>
+    <ellipse cx="36" cy="63" rx="20" ry="3" fill="currentColor" opacity=".12" />
+    <path d="M18 55c0-10 8-17 18-17s18 7 18 17v4H18z" fill="#2d7561" />
+    <path d="M24 60v-6m24 6v-6" stroke="#163c36" strokeWidth="4" strokeLinecap="round" />
+    <path d="M36 19v-8" stroke="#35594d" strokeWidth="3" strokeLinecap="round" />
+    <motion.circle cx="36" cy="9" r="4" fill="#f3ae68" animate={!reduce && thinking ? { opacity: [1, 0.35, 1] } : { opacity: 1 }} transition={{ duration: 0.65, repeat: thinking && !reduce ? Infinity : 0 }} />
+    <rect x="10" y="20" width="52" height="31" rx="14" fill="#1a443a" />
+    <rect x="13" y="18" width="46" height="31" rx="14" fill="#93c9ad" />
+    <path d="M36 18h9a14 14 0 0 1 14 14v3a14 14 0 0 1-14 14h-9z" fill="#73b899" />
+    <rect x="18" y="24" width="36" height="19" rx="8" fill="#ebf6dc" />
+    <motion.g style={{ transformOrigin: "36px 33px" }} animate={!reduce && (waving || thinking) ? { scaleY: [1, 1, 0.12, 1, 1] } : undefined} transition={{ duration: 5.3, times: [0, 0.78, 0.8, 0.83, 1], repeat: Infinity }}>
+      <path d={thinking ? "M25 33h7m8 0h7" : "M28 31v4m16-4v4"} stroke="#173f36" strokeWidth="2.8" strokeLinecap="round" />
+    </motion.g>
+    <path d={thinking ? "M34 38h4" : "M33 37q3 3 6 0"} stroke="#2b6554" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+    <path d="m36 51 4 3-4 5-4-5z" fill="#ffcb83" />
+    {thinking && <path d="M57 12h8m-4-4v8" stroke="#f3ae68" strokeWidth="2" strokeLinecap="round" />}
+  </motion.svg>;
 }

@@ -1,5 +1,5 @@
 import type {
-  ApprovalRequest,
+  ApprovalRequest, Assignment, ChatMessage, LilFinderReply, LilFinderSummary, LiveScreen, LlmSettings, Task,
   ClipboardPayload,
   FeedEvent,
   LilFinderDigest,
@@ -215,4 +215,33 @@ export async function notifyApproval(title: string, body: string): Promise<void>
     granted = perm === "granted";
   }
   if (granted) sendNotification({ title, body });
+}
+
+export function getLlmSettings(): Promise<LlmSettings> {
+  return invoke("get_llm_settings");
+}
+export function saveLlmSettings(baseUrl: string, model: string, apiKey: string | null): Promise<LlmSettings> {
+  return invoke("save_llm_settings", { baseUrl, model, apiKey });
+}
+export function lilFinderSummarize(workspaceId: string): Promise<LilFinderSummary> {
+  return invoke("lil_finder_summarize", { workspaceId });
+}
+export function lilFinderChat(workspaceId: string, history: ChatMessage[], message: string): Promise<LilFinderReply> {
+  return invoke("lil_finder_chat", { workspaceId, history, message });
+}
+export function lilFinderDispatch(workspaceId: string, assignments: Assignment[]): Promise<Task[]> {
+  return invoke("lil_finder_dispatch", { workspaceId, assignments });
+}
+export function listLiveScreens(workspaceId: string): Promise<LiveScreen[]> {
+  return invoke("list_live_screens", { workspaceId });
+}
+export function startLiveShare(workspaceId: string, intervalMs?: number, note?: string): Promise<void> {
+  return invoke("start_live_share", { workspaceId, intervalMs, note });
+}
+export function stopLiveShare(workspaceId: string): Promise<void> {
+  return invoke("stop_live_share", { workspaceId });
+}
+export async function listenLive(cb: (payload: { workspace_id: string }) => void): Promise<Unlisten> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ workspace_id: string }>("sf://live", (e) => cb(e.payload));
 }

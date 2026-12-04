@@ -53,7 +53,7 @@ describe("LilFinderCatchUp", () => {
     render(<LilFinderCatchUp workspaceId="w1" onDock={onDock} onScrollToEvent={() => {}} />);
     await screen.findByText("Hey! Welcome to Demo!");
     expect(screen.getByText("Build · @codex")).toBeTruthy();
-    fireEvent.click(screen.getByText("Got it, thanks Lil Finder!"));
+    fireEvent.click(screen.getByText("Open crew feed"));
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("mark_caught_up", { workspaceId: "w1" });
     });

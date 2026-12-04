@@ -43,7 +43,16 @@ fn init_then_mcp_stdio_session() {
     assert!(rpc(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
 
     let tools = rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
+    let names: Vec<_> = tools["result"]["tools"].as_array().unwrap().iter()
+        .map(|tool| tool["name"].as_str().unwrap()).collect();
+    for name in ["start_live_screen", "stop_live_screen", "get_live_screen"] {
+        assert!(names.contains(&name), "missing MCP tool {name}");
+    }
+
+    let screen = rpc(json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
+        "name":"get_live_screen","arguments":{}}})).unwrap();
+    assert_eq!(screen["result"]["isError"], false);
+    assert!(screen["result"]["content"][0]["text"].as_str().unwrap().contains("No active live screen"));
 
     let task = rpc(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
         "name":"assign_task","arguments":{"title":"Build login page","assigned_to":"codex"}}})).unwrap();

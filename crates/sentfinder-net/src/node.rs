@@ -11,6 +11,7 @@ use crate::conn_mode::classify_addr;
 use crate::frame::{Frame, IncomingFile, chunk_frames, decode_b64, read_frame, sha256_hex, write_frame};
 use crate::watcher::spawn_watcher;
 use anyhow::{Context, Result, bail};
+use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr};
@@ -136,7 +137,8 @@ impl Node {
         if node.inner.opts.enable_mdns {
             let t = node.ticket().await?;
             let ws = node.inner.store.workspace()?;
-            match crate::mdns::start_advertiser(&ws.lan_code, &t.encode()?) {
+            // LAN joins keep address hints so they also work without internet or a relay.
+            match crate::mdns::start_advertiser(&ws.lan_code, &t.encode_legacy()?) {
                 Ok(d) => *node.inner.mdns.lock().await = Some(d),
                 Err(e) => warn!("mdns advertise failed: {e:#}"),
             }
@@ -178,10 +180,13 @@ impl Node {
             Store::adopt(workspace_root, &session.workspace)?
         };
         let store = Arc::new(store);
-        std::fs::write(workspace_root.join(SAVED_TICKET), ticket.encode()?)
-            .context("save join ticket")?;
+        // Preserve an sf1 ticket's address hints and compatibility with older hosts on reconnect.
+        let saved = if ticket.v == 1 { ticket.encode_legacy()? } else { ticket.encode()? };
+        std::fs::write(workspace_root.join(SAVED_TICKET), saved).context("save join ticket")?;
         let node = Node::from_parts(store.clone(), endpoint, false, opts);
-        *node.inner.host_ticket.lock().await = Some(ticket.clone());
+        let mut reconnect_ticket = ticket.clone();
+        reconnect_ticket.workspace_id.clone_from(&session.workspace.id);
+        *node.inner.host_ticket.lock().await = Some(reconnect_ticket);
         node.seed_known_feed().await?;
         node.attach_client_session(session, ticket).await?;
         node.register_self(false)?;
@@ -251,7 +256,8 @@ impl Node {
         self.inner.endpoint.id().to_string()
     }
 
-    /// Universal join ticket: endpoint id + relay URL + current direct addresses + token.
+    /// Invitation details. `encode` emits a short universal code; `encode_legacy` retains
+    /// the workspace metadata and relay/direct addresses for offline LAN joins.
     pub async fn ticket(&self) -> Result<JoinTicket> {
         let ws = self.inner.store.workspace()?;
         if !matches!(self.inner.opts.relay, RelayChoice::Disabled) {
@@ -415,7 +421,7 @@ impl Node {
             .find(|d| d.id == ticket.endpoint_id)
             .unwrap_or(Device {
                 id: ticket.endpoint_id.clone(),
-                name: ticket.workspace_name.clone(),
+                name: ws.name,
                 platform: Platform::Unknown,
                 connection: ConnectionMode::EncryptedRelay,
                 ping_ms: None,
@@ -570,7 +576,10 @@ impl Node {
             bail!("expected hello");
         };
         let ws = self.inner.store.workspace()?;
-        if workspace_id != ws.id {
+        // An empty workspace ID selects the short-code handshake. Neither the ID nor
+        // the name is sent to an unauthenticated client; both arrive in Welcome.
+        let short_code = workspace_id.is_empty();
+        if !short_code && workspace_id != ws.id {
             write_frame(&mut send, &Frame::Denied { reason: "workspace mismatch".into() }).await?;
             let _ = send.finish();
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -582,7 +591,14 @@ impl Node {
             bail!("expected auth");
         };
         let remote_id = conn.remote_id().to_string();
-        if let Err(e) = verify_auth_hmac(&ws.auth_token, &host_nonce, &remote_id, &hmac) {
+        let short_token;
+        let token = if short_code {
+            short_token = JoinTicket::short_auth_token(&ws.auth_token);
+            &short_token
+        } else {
+            &ws.auth_token
+        };
+        if let Err(e) = verify_auth_hmac(token, &host_nonce, &remote_id, &hmac) {
             write_frame(&mut send, &Frame::Denied { reason: e.to_string() }).await?;
             let _ = send.finish();
             // Give the client a moment to read the denial before the connection drops.
@@ -829,15 +845,26 @@ async fn dial_and_auth(endpoint: &Endpoint, ticket: &JoinTicket, me: &Device) ->
         }
     }
     let addr = EndpointAddr::from_parts(eid, addrs);
-    let conn = tokio::time::timeout(Duration::from_secs(45), endpoint.connect(addr, ALPN))
-        .await
-        .context("timed out dialing host")?
-        .context("connect to host")?;
+    let conn = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            match endpoint.connect(addr.clone(), ALPN).await {
+                // A newly started host may not have published its relay info yet.
+                Err(err) if addr.addrs.is_empty() => {
+                    debug!("addressless dial to {eid} failed, retrying: {err:#}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                result => break result,
+            }
+        }
+    })
+    .await
+    .context("timed out dialing host")?
+    .context("connect to host")?;
     let (mut send, mut recv) = conn.open_bi().await.context("open stream")?;
     write_frame(
         &mut send,
         &Frame::Hello {
-            workspace_id: ticket.workspace_id.clone(),
+            workspace_id: if ticket.v == 2 { String::new() } else { ticket.workspace_id.clone() },
             device: me.clone(),
             nonce: random_nonce(),
         },
@@ -851,7 +878,12 @@ async fn dial_and_auth(endpoint: &Endpoint, ticket: &JoinTicket, me: &Device) ->
     let hmac = compute_auth_hmac(&ticket.token, &host_nonce, &endpoint.id().to_string())?;
     write_frame(&mut send, &Frame::Auth { hmac }).await?;
     match read_frame(&mut recv).await? {
-        Frame::Welcome { workspace } => Ok(ClientSession { conn, send, recv, workspace }),
+        Frame::Welcome { workspace } => {
+            if !ticket.workspace_id.is_empty() && workspace.id != ticket.workspace_id {
+                bail!("host returned a different workspace");
+            }
+            Ok(ClientSession { conn, send, recv, workspace })
+        }
         Frame::Denied { reason } => bail!("host denied: {reason}"),
         other => bail!("expected welcome, got {other:?}"),
     }
@@ -873,6 +905,15 @@ async fn build_endpoint(root: &Path, opts: &NodeOptions) -> Result<Endpoint> {
         RelayChoice::TestRelay(map) => builder
             .relay_mode(RelayMode::Custom(map.clone()))
             .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+    };
+    let builder = match &opts.relay {
+        // The n0 publisher sends only relay URLs by default, not LAN IP addresses.
+        RelayChoice::Default | RelayChoice::Custom(_) => builder
+            .address_lookup(PkarrPublisher::n0_dns())
+            .address_lookup(DnsAddressLookup::n0_dns())
+            .address_lookup(PkarrResolver::n0_dns()),
+        // Offline LAN uses mDNS with embedded address hints. Keep private test relays local.
+        _ => builder,
     };
     builder.bind().await.context("bind iroh endpoint")
 }
@@ -973,6 +1014,102 @@ mod tests {
             e("workspace.json", "w", 99),
         ];
         assert_eq!(want_paths(&local, &remote), vec!["c".to_string(), "d".to_string()]);
+    }
+
+    fn test_workspace(root: &Path) -> Result<Arc<Store>> {
+        Ok(Arc::new(Store::init(
+            root,
+            "Short-code test workspace",
+            test_device("host"),
+        )?))
+    }
+
+    fn test_device(name: &str) -> Device {
+        Device {
+            id: String::new(),
+            name: name.into(),
+            platform: Platform::Unknown,
+            connection: ConnectionMode::Local,
+            ping_ms: None,
+            last_seen_timestamp: 0,
+            is_host: false,
+        }
+    }
+
+    fn test_options(name: &str, relay: RelayChoice) -> NodeOptions {
+        NodeOptions {
+            device_name: name.into(),
+            platform: Platform::Unknown,
+            relay,
+            enable_mdns: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn short_code_authenticates_over_endpoint_lookup() -> Result<()> {
+        use iroh::address_lookup::memory::MemoryLookup;
+
+        let dir = tempfile::tempdir()?;
+        let store = test_workspace(dir.path())?;
+        let host = Node::host(store.clone(), test_options("host", RelayChoice::Disabled)).await?;
+        let short = JoinTicket::decode(&host.ticket().await?.encode()?)?;
+        assert!(short.direct_addrs.is_empty() && short.relay_url.is_none());
+        assert!(short.workspace_id.is_empty());
+        // Substitute only the address lookup service, not transport or auth. The dial path
+        // receives no address hints, as it would when using real public discovery.
+        let lookup = MemoryLookup::from_endpoint_info([host.inner.endpoint.addr()]);
+        let client = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .address_lookup(lookup)
+            .bind()
+            .await?;
+        let me = test_device("client");
+        let mut wrong = short.clone();
+        wrong.token.replace_range(..1, if wrong.token.starts_with('0') { "1" } else { "0" });
+        let denied = dial_and_auth(&client, &wrong, &me)
+            .await
+            .err()
+            .context("accepted wrong token")?;
+        assert!(denied.to_string().contains("bad hmac"), "{denied:#}");
+        let session = dial_and_auth(&client, &short, &me).await?;
+        assert_eq!(session.workspace.id, store.workspace()?.id);
+        assert_eq!(session.workspace.name, store.workspace()?.name);
+        drop(session);
+        client.close().await;
+        host.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires public iroh relay and n0 address lookup"]
+    async fn short_code_joins_via_public_discovery() -> Result<()> {
+        let host_dir = tempfile::tempdir()?;
+        let client_dir = tempfile::tempdir()?;
+        let store = test_workspace(host_dir.path())?;
+        let host = Node::host(store.clone(), test_options("host", RelayChoice::Default)).await?;
+        let code = host.ticket().await?.encode()?;
+        assert_eq!(code.len(), 64);
+        let ticket = JoinTicket::decode(&code)?;
+        assert!(ticket.direct_addrs.is_empty() && ticket.relay_url.is_none());
+        let (client, joined) = Node::join(
+            &ticket,
+            client_dir.path(),
+            test_options("client", RelayChoice::Default),
+        )
+        .await?;
+        let expected = store.workspace()?;
+        let actual = joined.workspace()?;
+        assert_eq!(actual.id, expected.id);
+        assert_eq!(actual.name, expected.name);
+        assert_eq!(
+            Node::saved_ticket(client_dir.path())
+                .context("missing saved code")?
+                .encode()?,
+            code
+        );
+        client.shutdown().await;
+        host.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

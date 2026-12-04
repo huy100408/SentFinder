@@ -1,6 +1,8 @@
 mod approval;
 mod digest;
 mod handoff;
+pub mod lilfinder;
+pub mod llm;
 mod mention;
 mod merge;
 mod model;

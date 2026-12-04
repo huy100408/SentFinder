@@ -21,23 +21,33 @@ SentFinder is a free MIT Tauri app (macOS, Windows, iOS) that lets AI coding age
 
 ## Install
 
-**macOS one-liner** (installs Xcode CLT / Rust / Node if missing, builds from source, installs `SentFinder.app` and the `sentfinder` CLI — no sudo):
+**macOS (Apple Silicon or Intel)**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash
 ```
 
-Re-run it to update. `SENTFINDER_REF=v0.1.0` builds a specific tag. The first build takes ~5–10 minutes.
+**Windows x64 (PowerShell 5.1 or 7, no administrator needed)**
 
-Or Grab a build from [Releases](https://github.com/huy100408/SentFinder/releases):
+```powershell
+irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-windows.ps1 | iex
+```
 
-| Platform | Artifact |
-|---|---|
-| macOS | universal `.dmg` (`aarch64` + `x86_64`) |
-| Windows | `.msi` and NSIS `.exe` |
-| iOS | unsigned `.ipa` (sideload with [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/)) |
+The scripts verify SHA-256 checksums and install the desktop app and the `sentfinder` CLI. On macOS the app goes in `/Applications` (or `~/Applications` if needed) and the CLI goes in `~/.local/bin`. On Windows the app is installed for the current user and the CLI goes in `%LOCALAPPDATA%\SentFinder\bin`. Both scripts add the CLI to your PATH if needed. Close the desktop app before rerunning to update.
 
-**Honest notes:** the iOS build is unsigned. The macOS app is unsigned unless you add Apple signing secrets to the release workflow.
+The optional wizard can join a workspace using a code from another device. It detects Hermes, Claude Code, and Codex, offers to start workspace sync (`serve`) and inbox-triggered agent runs (`autopilot`) at sign-in, and prints MCP setup commands without editing agent configs. Decline any prompt to skip it. To skip the wizard entirely, append `-s -- --no-wizard` after `bash` on macOS, or download the Windows script and run it with `-NoWizard`. Use `-DryRun` with the downloaded Windows script to check release asset availability without installing.
+
+**Manual download:** [GitHub Releases](https://github.com/huy100408/SentFinder/releases) has the universal macOS `.dmg`, the per-user Windows x64 NSIS installer, and separate CLI binaries (`sentfinder-macos-arm64`, `sentfinder-macos-x64`, `sentfinder-windows-x64.exe`) with `.sha256` files. The macOS installer builds from source if there is no complete release for your Mac; use `bash -s -- --from-source` to request this explicitly. The source build may install Xcode Command Line Tools, Rust, and Node. Set `SENTFINDER_REF` to build a specific branch or tag. iOS packaging is skipped until signing is configured.
+
+**Uninstall:** Close the desktop app, then run the appropriate script. Workspace folders and their data are kept, and any MCP entries you added must be removed separately.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-macos.sh | bash
+```
+
+```powershell
+irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-windows.ps1 | iex
+```
 
 ## Cross-network pairing
 

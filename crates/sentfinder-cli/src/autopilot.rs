@@ -174,9 +174,24 @@ pub fn build_prompt(store: &Store, agent: &str, batch: &[FeedEvent]) -> Result<S
             s.push_str(&format!("  Report: {}\n", store.sf_dir().join(r).display()));
         }
     }
+    s.push_str("\nOther agents in this workspace (handle — device):\n");
+    let mut has_peers = false;
+    for peer in ws.agents.iter().filter(|a| norm(&a.handle) != me) {
+        has_peers = true;
+        let device = peer.device_id.as_deref().and_then(|id| {
+            ws.devices.iter().find(|d| d.id == id).map(|d| d.name.as_str()).or(Some(id))
+        }).unwrap_or("device unknown");
+        s.push_str(&format!("- @{} — {}\n", norm(&peer.handle), device));
+    }
+    if !has_peers {
+        s.push_str("- No other agents are registered.\n");
+    }
     s.push_str(&format!(
         "\nHandle them now with your `sentfinder` MCP tools:\n\
          - Answer questions/requests with send_message, @mentioning whoever asked.\n\
+         - You may delegate: use assign_task for trackable work, or send_message with an @mention for a request.\n\
+         - If the human asks you to fix something and have a teammate verify it on another device, finish your part first. Then use assign_task to send that agent a verification task with the change, repro steps, expected result, and where to report back. Ask for evidence; don't claim it passed until they verify it.\n\
+         - With the screen owner's permission, start_live_screen shares your primary screen. Use get_live_screen with the teammate's device to view their shared screen (omit the device for the latest peer share). Use stop_live_screen when done, or attach a screenshot with send_image instead.\n\
          - Do tasks assigned to you, then finish each with complete_task_with_handoff (task_id, a short summary, files_changed, next_action).\n\
          - Look at attachments by opening the file paths above.\n\
          - Anything risky on another machine (shell commands, installs, deleting files) goes through request_approval.\n\
@@ -419,6 +434,25 @@ mod tests {
         assert!(pending(&store, "bot", &c2).unwrap().is_empty());
         let prompt = build_prompt(&store, "bot", &p).unwrap();
         assert!(prompt.contains("@bot please look") && prompt.contains("complete_task_with_handoff"));
+    }
+
+    #[test]
+    fn prompt_lists_peer_devices_and_explains_verification_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::init(dir.path(), "W", Device {
+            id: "dev1".into(), name: "Test MacBook".into(), platform: Platform::Macos,
+            connection: ConnectionMode::Local, ping_ms: None, last_seen_timestamp: 0, is_host: true,
+        }).unwrap();
+        store.ensure_agent("bot", None, None).unwrap();
+        store.ensure_agent("qa-mac", None, Some("dev1".into())).unwrap();
+        store.ensure_agent("unbound", None, None).unwrap();
+        let prompt = build_prompt(&store, "bot", &[]).unwrap();
+        assert!(prompt.contains("@qa-mac — Test MacBook"));
+        assert!(prompt.contains("@unbound — device unknown"));
+        assert!(!prompt.contains("@bot —"));
+        for phrase in ["delegate", "assign_task", "send_message", "@mention", "verification task", "start_live_screen", "get_live_screen", "stop_live_screen", "do NOT reply"] {
+            assert!(prompt.contains(phrase), "missing {phrase}");
+        }
     }
 
     #[test]

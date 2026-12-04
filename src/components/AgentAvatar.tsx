@@ -69,14 +69,16 @@ export function AgentAvatar({
   status?: AgentStatus;
 }) {
   const h = handle.replace(/^@/, "").toLowerCase();
-  const icon = h === "hermes" ? <HermesSvg /> : h === "codex" ? <CodexSvg /> : h === "claude" ? <ClaudeSvg /> : (
+  const family = h.split("-")[0];
+  const icon = family === "hermes" ? <HermesSvg /> : family === "codex" ? <CodexSvg /> : family === "claude" ? <ClaudeSvg /> : (
     <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-xs text-white">
       {h.slice(0, 1).toUpperCase()}
     </div>
   );
   return (
     <div className="relative inline-flex" title={`${h}${status ? ` · ${status}` : ""}`}>
-      <div className={status === "idle" ? "anim-breathe rounded-full" : ""}>{icon}</div>
+      <div>{icon}</div>
+      {status === "idle" && <span className="sf-avatar-presence sf-presence" aria-label="Online" />}
       {status === "working" && (
         <span className="absolute -bottom-0.5 -right-0.5 flex gap-0.5">
           <i className="h-1 w-1 rounded-full bg-[var(--accent)]" style={{ animation: "dots 1s infinite" }} />

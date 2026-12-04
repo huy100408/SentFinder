@@ -36,7 +36,7 @@ fn store_flow_end_to_end() {
     assert!(ws.security.safety_gate);
     assert_eq!(ws.security.approval_timeout_secs, 600);
 
-    // ticket roundtrip
+    // Legacy ticket roundtrip; this fixture uses a symbolic endpoint, not a 32-byte key.
     let t = JoinTicket {
         v: 1,
         workspace_id: ws.id.clone(),
@@ -46,7 +46,7 @@ fn store_flow_end_to_end() {
         direct_addrs: vec![],
         token: ws.auth_token.clone(),
     };
-    let enc = t.encode().unwrap();
+    let enc = t.encode_legacy().unwrap();
     assert!(enc.starts_with("sf1:"));
     assert_eq!(JoinTicket::decode(&enc.to_uppercase()).unwrap(), t);
 

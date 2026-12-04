@@ -10,7 +10,10 @@ use base64::Engine;
 use sentfinder_core::{
     ApprovalInput, ApprovalStatus, GatedAction, HandoffInput, NewTask, Store, now_ms,
 };
+use sentfinder_live::{DEFAULT_INTERVAL_MS, LiveShare, MAX_JPEG_BYTES, frame_path, list_live};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::io::{ErrorKind, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +37,18 @@ pub struct McpServer {
     store: Arc<Store>,
     agent: String,
     device_id: String,
+    live_share: tokio::sync::Mutex<Option<LiveShare>>,
+}
+
+#[derive(Deserialize)]
+struct StartLiveArgs {
+    interval_ms: Option<u64>,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GetLiveArgs {
+    device: Option<String>,
 }
 
 impl McpServer {
@@ -48,7 +63,7 @@ impl McpServer {
         }
         let display = display_name(&agent);
         store.ensure_agent(&agent, Some(&display), Some(device_id.clone()))?;
-        Ok(Self { store, agent, device_id })
+        Ok(Self { store, agent, device_id, live_share: tokio::sync::Mutex::new(None) })
     }
 
     pub fn agent(&self) -> &str {
@@ -99,6 +114,9 @@ impl McpServer {
             "request_approval" => self.request_approval(&args).await,
             "trigger_pipeline" => self.trigger_pipeline(&args),
             "read_workspace_feed" => self.read_feed(&args),
+            "start_live_screen" => self.start_live_screen(args).await,
+            "stop_live_screen" => self.stop_live_screen().await,
+            "get_live_screen" => return self.get_live_screen(args).unwrap_or_else(tool_error),
             other => Err(anyhow!("unknown tool: {other}")),
         };
         match out {
@@ -107,11 +125,73 @@ impl McpServer {
                 "structuredContent": v,
                 "isError": false
             }),
-            Err(e) => json!({
-                "content": [{ "type": "text", "text": format!("error: {e:#}") }],
-                "isError": true
-            }),
+            Err(e) => tool_error(e),
         }
+    }
+
+    async fn start_live_screen(&self, args: Value) -> Result<Value> {
+        let args: StartLiveArgs = serde_json::from_value(args)?;
+        let mut slot = self.live_share.lock().await;
+        if slot.is_some() {
+            bail!("this MCP server is already sharing its live screen; call stop_live_screen first");
+        }
+        let root = self.store.root().to_path_buf();
+        let device_id = self.device_id.clone();
+        let agent = self.agent.clone();
+        let interval_ms = args.interval_ms.unwrap_or(DEFAULT_INTERVAL_MS);
+        *slot = Some(tokio::task::spawn_blocking(move || {
+            LiveShare::start(root, device_id, crate::device_name(), Some(agent), interval_ms, args.note)
+        }).await??);
+        Ok(json!({"active": true, "device_id": self.device_id}))
+    }
+
+    async fn stop_live_screen(&self) -> Result<Value> {
+        let mut slot = self.live_share.lock().await;
+        let stopped = if let Some(share) = slot.take() {
+            tokio::task::spawn_blocking(move || share.stop()).await?;
+            true
+        } else {
+            false
+        };
+        Ok(json!({"stopped": stopped, "device_id": self.device_id}))
+    }
+
+    fn get_live_screen(&self, args: Value) -> Result<Value> {
+        let args: GetLiveArgs = serde_json::from_value(args)?;
+        let root = self.store.root();
+        let now = now_ms();
+        for meta in list_live(root)? {
+            let matches = match &args.device {
+                Some(device) => meta.device_id.eq_ignore_ascii_case(device)
+                    || meta.device_name.eq_ignore_ascii_case(device),
+                None => meta.device_id != self.device_id,
+            };
+            if !matches || !meta.active || meta.is_stale(now) {
+                continue;
+            }
+            let file = match std::fs::File::open(frame_path(root, &meta.device_id)) {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue, // May still be syncing.
+                Err(e) => return Err(e).context("read live screen JPEG"),
+            };
+            let mut bytes = Vec::new();
+            file.take(MAX_JPEG_BYTES as u64).read_to_end(&mut bytes)?;
+            if bytes.len() >= MAX_JPEG_BYTES || !bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]) {
+                continue;
+            }
+            return Ok(json!({
+                "content": [
+                    {"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mimeType": "image/jpeg"},
+                    {"type": "text", "text": serde_json::to_string_pretty(&meta)?}
+                ],
+                "isError": false,
+            }));
+        }
+        let text = match args.device {
+            Some(device) => format!("No active live screen frame for {device:?}. Ask that device to start sharing and wait for workspace sync."),
+            None => "No active live screen frame from another device. Ask a teammate to start sharing and wait for workspace sync.".into(),
+        };
+        Ok(json!({"content": [{"type": "text", "text": text}], "isError": false}))
     }
 
     fn author(&self) -> String {
@@ -290,6 +370,10 @@ impl McpServer {
     }
 }
 
+fn tool_error(e: anyhow::Error) -> Value {
+    json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true})
+}
+
 fn display_name(handle: &str) -> String {
     match handle {
         "hermes" => "Hermes Agent".into(),
@@ -439,6 +523,26 @@ pub fn tool_list() -> Vec<Value> {
                 "only_mine": { "type": "boolean" }
             } }
         }),
+        json!({
+            "name": "start_live_screen",
+            "description": "Share the primary screen with workspace peers until stopped or this MCP server exits. Use only with the screen owner's permission.",
+            "inputSchema": { "type": "object", "properties": {
+                "interval_ms": { "type": "integer", "minimum": 1, "default": DEFAULT_INTERVAL_MS, "description": "Capture interval in milliseconds (250 ms effective minimum)" },
+                "note": { "type": "string", "description": "Optional context for the people viewing your screen" }
+            } }
+        }),
+        json!({
+            "name": "stop_live_screen",
+            "description": "Stop the primary screen share started by this MCP server.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "get_live_screen",
+            "description": "View the latest JPEG and metadata for an active live screen. Defaults to the newest available share from another device.",
+            "inputSchema": { "type": "object", "properties": {
+                "device": { "type": "string", "description": "Device ID or name (case-insensitive)" }
+            } }
+        }),
     ]
 }
 
@@ -510,7 +614,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_lists_eight_tools() {
+    async fn initialize_lists_tools_including_live_screen() {
         let (_d, s) = server();
         let init = s
             .handle(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}))
@@ -521,8 +625,50 @@ mod tests {
         assert!(s.handle(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.is_none());
         let list = s.handle(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await.unwrap();
         let names: Vec<_> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed"]);
+        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed","start_live_screen","stop_live_screen","get_live_screen"]);
         assert_eq!(s.agent(), "codex");
+    }
+
+    #[tokio::test]
+    async fn get_live_screen_defaults_to_newest_active_peer_with_a_frame() {
+        let (dir, s) = server();
+        let now = now_ms();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&[0, 0, 0], 1, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let live = dir.path().join(".sentfinder/live");
+        std::fs::create_dir(&live).unwrap();
+        for (id, age, active, has_frame) in [
+            (s.device_id.as_str(), 1, true, true),
+            ("still-syncing", 2, true, false),
+            ("finished", 3, false, true),
+            ("new-peer", 4, true, true),
+            ("old-peer", 5, true, true),
+            ("stale", 11_000, true, true),
+        ] {
+            let meta = json!({"device_id": id, "device_name": format!("Display {id}"), "agent": null,
+                "started_ms": now - 12_000, "updated_ms": now - age,
+                "active": active, "width": 1, "height": 1, "seq": 1, "note": "test"});
+            std::fs::write(live.join(format!("{id}.json")), serde_json::to_vec(&meta).unwrap()).unwrap();
+            if has_frame {
+                std::fs::write(frame_path(dir.path(), id), &jpeg).unwrap();
+            }
+        }
+        for (args, expected) in [(json!({}), "new-peer"), (json!({"device": "Display OLD-peer"}), "old-peer")] {
+            let response = s.call_tool(&json!({"name": "get_live_screen", "arguments": args})).await;
+            assert_eq!(response["isError"], false);
+            let image = &response["content"][0];
+            assert_eq!(image["type"], "image");
+            assert_eq!(image["mimeType"], "image/jpeg");
+            assert_eq!(base64::engine::general_purpose::STANDARD.decode(image["data"].as_str().unwrap()).unwrap(), jpeg);
+            assert_eq!(response["content"][1]["type"], "text");
+            let meta: Value = serde_json::from_str(response["content"][1]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(meta["device_id"], expected);
+        }
+        let response = s.call_tool(&json!({"name": "get_live_screen", "arguments": {"device": "stale"}})).await;
+        assert_eq!(response["content"][0]["type"], "text");
+        assert!(response["content"][0]["text"].as_str().unwrap().contains("No active live screen"));
     }
 
     #[tokio::test]

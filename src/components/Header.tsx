@@ -1,76 +1,37 @@
 import { useState } from "react";
+import { GitBranch, ListChecks, Moon, Radio, ShieldCheck, Sun } from "lucide-react";
 import * as api from "../lib/api";
-import type { ThemeName } from "../lib/theme";
-import { toggleTheme } from "../lib/theme";
-import type { WorkspaceState } from "../lib/types";
+import { toggleTheme, type ThemeName } from "../lib/theme";
+import type { WorkspaceFile, WorkspaceState } from "../lib/types";
+import { LilFinderMascot } from "./LilFinderMascot";
 
-export function Header({
-  state,
-  theme,
-  setTheme,
-  onOpenRules,
-  onOpenPipelines,
-}: {
-  state: WorkspaceState;
-  theme: ThemeName;
-  setTheme: (t: ThemeName) => void;
-  onOpenRules: () => void;
-  onOpenPipelines: () => void;
+export type Panel = "rules" | "pipelines" | "finder" | "live" | null;
+
+export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onError, thinking }: {
+  state: WorkspaceState; theme: ThemeName; setTheme: (t: ThemeName) => void; panel: Panel; onPanel: (p: Panel) => void;
+  onSecurity: (w: WorkspaceFile) => void; onError: (message: string, kind: "error") => void; thinking: boolean;
 }) {
   const gate = state.workspace.security.safety_gate;
-
-  return (
-    <header className="flex items-center justify-between border-b border-[var(--border)] px-6 py-3">
-      <h1 className="text-lg font-semibold">{state.workspace.name}</h1>
-      <div className="flex items-center gap-3 text-sm">
-        <button
-          className="rounded-full px-3 py-1 bg-[var(--bubble)]"
-          onClick={onOpenRules}
-        >
-          Rules
-        </button>
-        <button className="rounded-full px-3 py-1 bg-[var(--bubble)]" onClick={onOpenPipelines}>
-          Pipelines
-        </button>
-        <label className="flex items-center gap-2">
-          Safety Gate
-          <input
-            type="checkbox"
-            checked={gate}
-            onChange={() =>
-              api.setSecurity(state.summary.id, { safetyGate: !gate })
-            }
-          />
-        </label>
-        <button
-          className="rounded-full px-3 py-1 bg-[var(--bubble)]"
-          onClick={() => setTheme(toggleTheme(theme))}
-        >
-          {theme === "sky" ? "Sky Cloud" : "Midnight Finder"}
-        </button>
-      </div>
-    </header>
-  );
+  const [saving, setSaving] = useState(false);
+  return <header className="sf-header">
+    <div className="sf-header-title"><p className="sf-kicker">Workspace overview</p><h1>{state.workspace.name}</h1></div>
+    <nav className="sf-header-tools" aria-label="Workspace tools">
+      <button className="sf-btn" aria-pressed={panel === "rules"} onClick={() => onPanel("rules")}><ListChecks size={15} /><span>Rules</span></button>
+      <button className="sf-btn" aria-pressed={panel === "pipelines"} onClick={() => onPanel("pipelines")}><GitBranch size={15} /><span>Pipelines</span></button>
+      <button className="sf-btn" aria-pressed={panel === "live"} onClick={() => onPanel("live")}><Radio size={15} /><span>Live screens</span></button>
+      <button className="sf-btn" aria-pressed={gate} disabled={saving} onClick={async () => {
+        setSaving(true);
+        try { onSecurity(await api.setSecurity(state.summary.id, { safetyGate: !gate })); } catch { onError("Could not update the safety gate.", "error"); }
+        finally { setSaving(false); }
+      }}><ShieldCheck size={15} /><span>Safety gate</span></button>
+      <ThemeToggleButton theme={theme} setTheme={setTheme} />
+      <button className="sf-btn sf-finder-btn" aria-pressed={panel === "finder"} aria-keyshortcuts="Control+K Meta+K" onClick={() => onPanel("finder")} title="Lil Finder (Ctrl/⌘ K)"><LilFinderMascot className="h-6 w-6" waving={false} thinking={thinking} /><span>Lil Finder</span></button>
+    </nav>
+  </header>;
 }
 
-export function ThemeToggleButton({
-  theme,
-  setTheme,
-}: {
-  theme: ThemeName;
-  setTheme: (t: ThemeName) => void;
-}) {
-  const [label, setLabel] = useState(theme);
-  return (
-    <button
-      data-testid="theme-toggle"
-      onClick={() => {
-        const n = toggleTheme(theme);
-        setTheme(n);
-        setLabel(n);
-      }}
-    >
-      {label === "sky" ? "Sky Cloud" : "Midnight Finder"}
-    </button>
-  );
+export function ThemeToggleButton({ theme, setTheme }: { theme: ThemeName; setTheme: (t: ThemeName) => void }) {
+  return <button data-testid="theme-toggle" className="sf-btn sf-icon" aria-label="Night theme" aria-pressed={theme === "midnight"} title={theme === "sky" ? "Switch to night theme" : "Switch to day theme"} onClick={() => setTheme(toggleTheme(theme))}>
+    {theme === "sky" ? <Sun size={16} /> : <Moon size={16} />}
+  </button>;
 }

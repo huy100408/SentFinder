@@ -3,7 +3,9 @@
 mod runtime;
 
 use runtime::{ClipboardPayload, Manager, WorkspaceState, WorkspaceSummary};
-use sentfinder_core::{ApprovalRequest, FeedEvent, LilFinderDigest, Pipeline, PipelineRun, Rule, WorkspaceFile};
+use sentfinder_core::lilfinder::{Assignment, ChatReply, ChatTurn, Summary};
+use sentfinder_core::llm::LlmSettings;
+use sentfinder_core::{ApprovalRequest, FeedEvent, LilFinderDigest, Pipeline, PipelineRun, Rule, Task, WorkspaceFile};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager as _, State};
 
@@ -21,6 +23,9 @@ async fn allow_assets(app: &AppHandle, m: &Manager, workspace_id: &str) {
         let _ = app
             .asset_protocol_scope()
             .allow_directory(root.join(".sentfinder").join("attachments"), true);
+        let _ = app
+            .asset_protocol_scope()
+            .allow_directory(root.join(".sentfinder").join("live"), true);
     }
 }
 
@@ -121,6 +126,31 @@ async fn get_lil_finder_digest(st: State<'_, App>, workspace_id: String) -> Res<
 }
 
 #[tauri::command]
+async fn get_llm_settings(st: State<'_, App>) -> Res<LlmSettings> {
+    st.0.get_llm_settings().await.map_err(err)
+}
+
+#[tauri::command]
+async fn save_llm_settings(st: State<'_, App>, base_url: String, model: String, api_key: Option<String>) -> Res<LlmSettings> {
+    st.0.save_llm_settings(base_url, model, api_key).await.map_err(err)
+}
+
+#[tauri::command]
+async fn lil_finder_summarize(st: State<'_, App>, workspace_id: String) -> Res<Summary> {
+    st.0.lil_finder_summarize(&workspace_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn lil_finder_chat(st: State<'_, App>, workspace_id: String, history: Vec<ChatTurn>, message: String) -> Res<ChatReply> {
+    st.0.lil_finder_chat(&workspace_id, history, message).await.map_err(err)
+}
+
+#[tauri::command]
+async fn lil_finder_dispatch(st: State<'_, App>, workspace_id: String, assignments: Vec<Assignment>) -> Res<Vec<Task>> {
+    st.0.lil_finder_dispatch(&workspace_id, assignments).await.map_err(err)
+}
+
+#[tauri::command]
 async fn mark_caught_up(st: State<'_, App>, workspace_id: String) -> Res<()> {
     st.0.mark_caught_up(&workspace_id).await.map_err(err)
 }
@@ -156,6 +186,21 @@ async fn quick_drop_send(
         .map_err(err)?;
     let _ = app.emit("sf://feed", serde_json::json!({ "workspace_id": workspace_id, "event": ev }));
     Ok(ev)
+}
+
+#[tauri::command]
+async fn list_live_screens(st: State<'_, App>, workspace_id: String) -> Res<Vec<runtime::LiveScreen>> {
+    st.0.list_live_screens(&workspace_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn start_live_share(st: State<'_, App>, workspace_id: String, interval_ms: Option<u64>, note: Option<String>) -> Res<()> {
+    st.0.start_live_share(&workspace_id, interval_ms, note).await.map_err(err)
+}
+
+#[tauri::command]
+async fn stop_live_share(st: State<'_, App>, workspace_id: String) -> Res<()> {
+    st.0.stop_live_share(&workspace_id).await.map_err(err)
 }
 
 #[tauri::command]
@@ -270,11 +315,19 @@ pub fn run() {
             save_pipelines,
             trigger_pipeline,
             get_lil_finder_digest,
+            get_llm_settings,
+            save_llm_settings,
+            lil_finder_summarize,
+            lil_finder_chat,
+            lil_finder_dispatch,
             mark_caught_up,
             join_qr_svg,
             read_clipboard,
             quick_drop_send,
-            hide_quick_drop
+            hide_quick_drop,
+            list_live_screens,
+            start_live_share,
+            stop_live_share
         ])
         .build(tauri::generate_context!())
         .expect("error while building SentFinder")
