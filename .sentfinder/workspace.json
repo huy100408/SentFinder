@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "id": "2db0431f-7ec1-4862-add2-62356716fd50",
+  "name": "SentFinder",
+  "created_at": 1796391899500,
+  "host_device_id": "df8b0104197f1b953f5d759c66aedfb9971fabac9a6e740e56a37ba9e3e8f720",
+  "auth_token": "1f80c1f5256c3857c8c76b790db20643",
+  "lan_code": "SF-4269",
+  "devices": [
+    {
+      "id": "df8b0104197f1b953f5d759c66aedfb9971fabac9a6e740e56a37ba9e3e8f720",
+      "name": "BRIAN",
+      "platform": "windows",
+      "connection": "local",
+      "ping_ms": 0,
+      "last_seen_timestamp": 1796391983522,
+      "is_host": true
+    },
+    {
+      "id": "5871a50c6d11b92b2e0484e808bba135904241180022642c3102a4197f738c09",
+      "name": "Mac",
+      "platform": "macos",
+      "connection": "direct_p2p_wan",
+      "ping_ms": 4,
+      "last_seen_timestamp": 1796391963913,
+      "is_host": false
+    }
+  ],
+  "agents": [],
+  "security": {
+    "safety_gate": true,
+    "approval_timeout_secs": 600,
+    "quick_routing": true
+  }
+}
