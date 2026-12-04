@@ -21,7 +21,7 @@
       "name": "Mac",
       "platform": "macos",
       "connection": "direct_p2p_wan",
-      "ping_ms": 4,
+      "ping_ms": 6,
       "last_seen_timestamp": 1796391963913,
       "is_host": false
     }

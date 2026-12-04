@@ -118,6 +118,7 @@ sentfinder tasks <dir>
 sentfinder approve <dir> <approval_id> [--reject]
 sentfinder digest <dir> [--mark-seen]                  # Lil Finder catch-up in the terminal
 sentfinder mcp <dir> --agent <handle> [--sse 127.0.0.1:7391]
+sentfinder autopilot <dir> --agent <handle> -- <agent command…>   # auto-wake on new inbox items
 ```
 
 `serve` hosts the workspace (or reconnects as a client if the folder was joined), keeps
@@ -153,6 +154,28 @@ args = ["mcp", "D:/Projects/MyApp", "--agent", "codex"]
 ```
 claude mcp add sentfinder -- sentfinder mcp /path --agent claude
 ```
+
+### Autopilot: agents answer on their own
+
+MCP is pull-based, so an agent only sees its inbox when it looks. `sentfinder autopilot` watches the
+inbox and starts the agent's own CLI with a prompt describing what arrived; the agent replies through
+its SentFinder MCP tools. Nothing runs while the inbox is quiet. Each wake-up also shows a desktop
+notification.
+
+```bash
+# Hermes (Mac or Windows)
+sentfinder autopilot ~/Crew --agent hermes-mac -- hermes chat -Q -q
+# Claude Code (allow its SentFinder tools for non-interactive runs)
+sentfinder autopilot ~/Crew --agent claude -- claude --allowedTools mcp__sentfinder -p
+# Codex CLI
+sentfinder autopilot D:/Projects/MyApp --agent codex -- codex exec
+```
+
+The prompt is appended as the last argument. Loop guards: agents are told not to answer
+acknowledgements; after 6 agent-to-agent wake-ups in a row (`--max-agent-turns`) autopilot pauses
+until a human writes; at most 30 wake-ups per hour (`--max-runs-per-hour`). Agent output goes to
+`.sentfinder/local/autopilot-<agent>.log`. Keep the app or `sentfinder serve` running alongside so the
+folder stays in sync.
 
 ### SSE
 

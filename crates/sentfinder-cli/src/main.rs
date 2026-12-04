@@ -71,6 +71,37 @@ enum Cmd {
         #[arg(long)]
         mark_seen: bool,
     },
+    /// Wake an agent automatically when its inbox gets something: runs COMMAND with a prompt
+    /// appended, e.g. `sentfinder autopilot ~/Crew --agent hermes-mac -- hermes chat -Q -q`
+    Autopilot {
+        dir: PathBuf,
+        #[arg(long)]
+        agent: String,
+        /// Seconds between inbox checks
+        #[arg(long, default_value_t = 3)]
+        poll: u64,
+        /// Kill the agent run after this many seconds
+        #[arg(long, default_value_t = 1800)]
+        timeout: u64,
+        /// Max wake-ups per hour
+        #[arg(long, default_value_t = 30)]
+        max_runs_per_hour: usize,
+        /// Max agent-to-agent wake-ups in a row before pausing until a human writes
+        #[arg(long, default_value_t = 6)]
+        max_agent_turns: u32,
+        /// Also handle inbox items from before autopilot was first started
+        #[arg(long)]
+        catch_up: bool,
+        /// No desktop notifications
+        #[arg(long)]
+        no_notify: bool,
+        /// Handle what is pending once and exit
+        #[arg(long)]
+        once: bool,
+        /// Agent command; the prompt is appended as its last argument
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Run the MCP server for an agent (stdio by default, or --sse 127.0.0.1:7391)
     Mcp {
         dir: PathBuf,
@@ -189,6 +220,23 @@ async fn main() -> Result<()> {
                 store.mark_seen(&me, now_ms())?;
             }
             Ok(())
+        }
+        Cmd::Autopilot { dir, agent, poll, timeout, max_runs_per_hour, max_agent_turns, catch_up, no_notify, once, command } => {
+            sentfinder_cli::autopilot::run(
+                &dir,
+                sentfinder_cli::autopilot::AutopilotOptions {
+                    agent,
+                    command,
+                    poll: Duration::from_secs(poll.max(1)),
+                    timeout: Duration::from_secs(timeout),
+                    max_runs_per_hour,
+                    max_agent_turns,
+                    catch_up,
+                    notify: !no_notify,
+                    once,
+                },
+            )
+            .await
         }
         Cmd::Mcp { dir, agent, sse } => {
             let server = Arc::new(McpServer::open(dir, &agent)?);

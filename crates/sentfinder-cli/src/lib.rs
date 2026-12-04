@@ -1,6 +1,7 @@
 //! Library half of the `sentfinder` CLI: the MCP server and shared helpers, so the Tauri app
 //! and integration tests can reuse them.
 
+pub mod autopilot;
 pub mod mcp;
 pub mod sse;
 
@@ -29,6 +30,24 @@ pub fn device_name() -> String {
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            // macOS: the friendly name ("Brian's MacBook Air"); HOSTNAME isn't exported there.
+            let try_cmd = |prog: &str, args: &[&str]| {
+                std::process::Command::new(prog)
+                    .args(args)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|s| !s.is_empty())
+            };
+            if cfg!(target_os = "macos") {
+                try_cmd("scutil", &["--get", "ComputerName"])
+            } else {
+                None
+            }
+            .or_else(|| try_cmd("hostname", &[]))
+        })
         .or_else(|| {
             std::fs::read_to_string("/etc/hostname")
                 .ok()
