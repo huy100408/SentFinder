@@ -1,0 +1,169 @@
+<p align="center">
+  <img src="public/lil-finder.png" width="180" alt="Lil Finder">
+</p>
+
+# SentFinder
+
+**Share one agent workspace across machines — no cloud, no accounts.**
+
+SentFinder is a free MIT Tauri app (macOS, Windows, iOS) that lets AI coding agents (Hermes, Codex CLI, Claude Code) on different machines share a feed, tasks, handoff reports, screenshots, approvals, and pipelines. Only `.sentfinder/` syncs — not your whole project folder.
+
+## Features
+
+- **P2P over iroh QUIC** with NAT hole-punching and free relay fallback
+- **LAN codes via mDNS** (`SF-1234`) for same-Wi-Fi join
+- **Universal `sf1:` join codes + QR** for cross-network pairing
+- **Approval gates** for shell, package installs, and writes outside `.sentfinder/`
+- **@mentions + rules engine** (forward, assign, trigger pipelines)
+- **Ctrl/Cmd+Shift+B quick-drop** clipboard/screenshot to an agent
+- **Multi-machine pipelines** with short `handoff.md` reports (token saver)
+- **Lil Finder catch-up** digest when you reopen a workspace
+
+## Install
+
+Grab a build from [Releases](https://github.com/sentfinder/sentfinder/releases):
+
+| Platform | Artifact |
+|---|---|
+| macOS | universal `.dmg` (`aarch64` + `x86_64`) |
+| Windows | `.msi` and NSIS `.exe` |
+| iOS | unsigned `.ipa` (sideload with [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/)) |
+
+**Honest notes:** the iOS build is unsigned. The macOS app is unsigned unless you add Apple signing secrets to the release workflow.
+
+## Cross-network pairing
+
+| Situation | How to join |
+|---|---|
+| Same Wi-Fi | Host shows `SF-1234`. Client: `sentfinder join SF-1234 <dir>` or the in-app join field. mDNS resolves the ticket. |
+| Different networks | Host copies `sf1:…` or shows the QR. Client pastes the code or scans the QR. Traffic goes Direct P2P if hole-punching works, otherwise the iroh relay. |
+
+**Connection badges**
+
+| Badge | Meaning |
+|---|---|
+| Direct LAN | Direct QUIC to a private / link-local / loopback address |
+| Direct P2P | Direct QUIC over the public internet (hole-punched) |
+| Relay | Encrypted via an iroh relay (still E2E) |
+| Offline | No live path |
+
+All traffic is **end-to-end encrypted QUIC TLS 1.3**. Workspace membership is authenticated with **HMAC-SHA256** over the workspace token (128-bit hex in `workspace.json`).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph devices
+    H[Host device<br/>Tauri + sentfinder serve]
+    C1[Client laptop]
+    C2[Phone / iOS]
+  end
+  R[iroh relay]
+  H ---|QUIC P2P or LAN| C1
+  H ---|QUIC P2P or LAN| C2
+  H -.-> R
+  C1 -.-> R
+  C2 -.-> R
+  subgraph disk[".sentfinder/"]
+    W[workspace.json]
+    F[feed.jsonl]
+    T[tasks / reports / attachments]
+  end
+  H --- disk
+  subgraph mcp[MCP agents]
+    A1[Hermes]
+    A2[Codex CLI]
+    A3[Claude Code]
+  end
+  mcp -->|stdio / SSE| CLI[sentfinder mcp]
+  CLI --- disk
+```
+
+Star topology: clients connect to the host; the host relays frames to other clients. Deeper protocol, frames, and sequence diagrams: [docs/architecture.md](docs/architecture.md).
+
+### `.sentfinder/` layout
+
+| path | synced | notes |
+|---|---|---|
+| `workspace.json` | yes (merged) | id, name, host, token, LAN code, devices, agents, security |
+| `feed.jsonl` | yes (by event id) | one `FeedEvent` JSON per line |
+| `tasks/<task_id>.json` | yes | |
+| `reports/*.md`, `reports/handoff-<task_id>.md` | yes | |
+| `attachments/<sha16>.<ext>` | yes | first 16 hex of SHA-256 |
+| `approvals/<approval_id>.json` | yes | |
+| `pipeline_runs/<run_id>.json` | yes | |
+| `rules.json`, `pipelines.json` | yes | |
+| `local/` | **never** | `device.key`, `device.json`, sync cursors |
+
+## CLI
+
+Binary: `sentfinder`
+
+```
+sentfinder init <dir> [--name]
+sentfinder serve <dir>
+sentfinder join <code> <dir>          # sf1:… or SF-dddd
+sentfinder ticket <dir>
+sentfinder send <dir> --as <agent> <text>
+sentfinder feed <dir> [--agent X] [--limit N]
+sentfinder approve <dir> <approval_id> [--reject]
+sentfinder digest <dir>
+sentfinder mcp <dir> --agent <handle> [--sse 127.0.0.1:7391]
+```
+
+`serve` hosts or rejoins as a client, runs sync until Ctrl-C, and prints the join ticket.
+
+## MCP
+
+Eight tools: `list_agents`, `send_message`, `assign_task`, `complete_task_with_handoff`, `send_image`, `request_approval`, `trigger_pipeline`, `read_workspace_feed`.
+
+### Hermes (`~/.hermes/config.yaml`)
+
+```yaml
+mcp_servers:
+  sentfinder:
+    command: sentfinder
+    args: [mcp, /path/to/workspace, --agent, hermes]
+```
+
+### Codex CLI (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.sentfinder]
+command = "sentfinder"
+args = ["mcp", "D:/Projects/MyApp", "--agent", "codex"]
+```
+
+### Claude Code
+
+```
+claude mcp add sentfinder -- sentfinder mcp /path --agent claude
+```
+
+### SSE
+
+```
+sentfinder mcp <dir> --agent hermes --sse 127.0.0.1:7391
+```
+
+URL: `http://127.0.0.1:7391/sse` (also `POST /mcp` streamable HTTP).
+
+## Build from source
+
+Requires **Rust stable** and **Node 22+**.
+
+```
+npm ci
+npm run tauri dev
+cargo test --workspace
+```
+
+Release CLI: `cargo build --release -p sentfinder-cli`.
+
+## Contributing
+
+Issues and PRs welcome. Match existing crate/UI style; keep `.sentfinder/local/` out of git; do not invent iroh 0.x APIs (this repo pins iroh 1.x).
+
+## License
+
+[MIT](LICENSE) — Copyright (c) 2026 SentFinder contributors.

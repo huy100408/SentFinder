@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Frontend build
+dist/
+
+# Rust
+target/
+
+# Tauri generated iOS/Android project files.
+# `npx tauri ios init --ci` regenerates src-tauri/gen/apple in CI; do not commit it.
+# Keep gen/apple out of the tree; cargo tauri ios init recreates it.
+src-tauri/gen/
+
+# iOS packages
+*.ipa
+
+# Per-device secrets and sync cursors (never synced)
+.sentfinder/local/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Coverage
+coverage/
+*.lcov

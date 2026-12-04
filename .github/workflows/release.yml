@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: SentFinder ${{ github.ref_name }}
+          draft: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  tauri:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+            cli_asset: sentfinder-macos
+          - platform: windows-latest
+            args: ""
+            rust_targets: ""
+            cli_asset: sentfinder-windows.exe
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: npm ci
+
+      - name: Universal macOS targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: SentFinder ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Build CLI
+        run: cargo build --release -p sentfinder-cli
+
+      - name: Upload CLI (macOS)
+        if: matrix.platform == 'macos-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp target/release/sentfinder sentfinder-macos
+          gh release upload "${{ github.ref_name }}" sentfinder-macos --clobber
+
+      - name: Upload CLI (Windows)
+        if: matrix.platform == 'windows-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cp target/release/sentfinder.exe sentfinder-windows.exe
+          gh release upload "${{ github.ref_name }}" sentfinder-windows.exe --clobber
+
+  ios:
+    needs: create-release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: npm ci
+
+      - name: Init iOS project if missing
+        run: |
+          if [ ! -d src-tauri/gen/apple ]; then
+            npx tauri ios init --ci
+          fi
+
+      - name: tauri ios build (signing may fail)
+        continue-on-error: true
+        run: npx tauri ios build --ci
+
+      - name: Unsigned archive and IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          XCODEPROJ=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -n 1)
+          if [ -z "$XCODEPROJ" ]; then
+            echo "No xcodeproj under src-tauri/gen/apple"
+            exit 1
+          fi
+          SCHEME=$(xcodebuild -project "$XCODEPROJ" -list -json | jq -r '
+            .project.schemes[] | select(test("_iOS$"))
+          ' | head -n 1)
+          if [ -z "$SCHEME" ]; then
+            SCHEME=$(xcodebuild -project "$XCODEPROJ" -list -json | jq -r '.project.schemes[0]')
+          fi
+          echo "Using project=$XCODEPROJ scheme=$SCHEME"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/SentFinder.xcarchive" \
+            archive \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY=""
+          APP=$(find "$RUNNER_TEMP/SentFinder.xcarchive/Products/Applications" -name "*.app" -maxdepth 1 | head -n 1)
+          mkdir Payload
+          cp -R "$APP" Payload/SentFinder.app
+          zip -r SentFinder-unsigned.ipa Payload
+          gh release upload "${{ github.ref_name }}" SentFinder-unsigned.ipa --clobber
