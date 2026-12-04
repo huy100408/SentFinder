@@ -33,6 +33,9 @@
   overscroll-behavior: contain;
   scroll-behavior: smooth;
   padding: 24px 24px 20px;
+  /* soft fade under the channel bar so scrolled lines never look cut off */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
 }
 .fd-list {
   display: flex;
