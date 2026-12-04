@@ -60,3 +60,14 @@ describe("LogBlock behaviour", () => {
     await waitFor(() => expect(screen.getByText("Copied ✓")).toBeTruthy());
   });
 });
+
+describe("isRuleLine", () => {
+  it("detects divider-only lines and ignores text", async () => {
+    const { isRuleLine } = await import("./LogBlock");
+    expect(isRuleLine("────────────────────────")).toBe(true);
+    expect(isRuleLine("  +--------+---------+ ")).toBe(true);
+    expect(isRuleLine("==========")).toBe(true);
+    expect(isRuleLine("Title   Workspace")).toBe(false);
+    expect(isRuleLine("---")).toBe(false);
+  });
+});

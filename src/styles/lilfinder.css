@@ -276,7 +276,7 @@ textarea.lf-input { resize: none; width: 100%; }
 .lf-compose .lf-input { border-radius: 1.2rem; }
 .lf-send-round { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; flex: none; border: 0; border-radius: 9999px; background: var(--accent); color: #fff; cursor: pointer; box-shadow: 0 6px 14px -6px var(--accent); transition: transform 0.15s var(--lf-spring, ease), opacity 0.15s; }
 .lf-send-round:active:not(:disabled) { transform: scale(0.92); }
-.lf-send-round:disabled { opacity: 0.45; cursor: default; }
+.lf-send-round:disabled { opacity: 1; cursor: default; box-shadow: none; background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev)); color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }
 .lf-form { display: flex; flex-direction: column; gap: 0.75rem; }
 .lf-form label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.8rem; font-weight: 600; }
 .lf-form small { font-weight: 400; color: var(--muted); }
@@ -318,7 +318,7 @@ textarea.lf-input { resize: none; width: 100%; }
 .lf-send { flex: none; border: 0; border-radius: 9999px; padding: 0.6rem 1.35rem; font: inherit; font-size: 0.9rem; font-weight: 700; color: #fff; background: var(--color-royal, var(--accent)); cursor: pointer; box-shadow: 0 8px 18px -8px var(--color-royal, var(--accent)); transition: transform 0.15s var(--lf-spring, ease), box-shadow 0.15s, opacity 0.15s; }
 .lf-send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 12px 22px -8px var(--color-royal, var(--accent)); }
 .lf-send:active:not(:disabled) { transform: scale(0.96); }
-.lf-send:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+.lf-send:disabled { opacity: 1; cursor: default; box-shadow: none; background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev)); color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }
 .lf-composer-error { margin: 0; }
 .lf-attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .lf-log-chip { display: flex; align-items: center; gap: 0.6rem; border: 1px solid var(--border); border-radius: 1.1rem; background: var(--bg-elev); padding: 0.45rem 0.55rem 0.45rem 0.8rem; box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--ink) 40%, transparent); color: var(--accent); }

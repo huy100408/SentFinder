@@ -37,6 +37,11 @@ function useCopy(value: string) {
   return { state, copy };
 }
 
+/** A line that is only a horizontal rule (box drawing, dashes, =, spaces, +|). */
+export function isRuleLine(line: string): boolean {
+  return line.trim().length >= 8 && /^[\s\u2500-\u257F\-=_+|:]+$/.test(line);
+}
+
 export function LogBlock({ block }: { block: Block }) {
   const [expanded, setExpanded] = useState(false);
   const { state, copy } = useCopy(block.text);
@@ -59,7 +64,7 @@ export function LogBlock({ block }: { block: Block }) {
         </AnimatePresence>
       </button>
     </header>
-    <pre className="fd-log-pre" style={PRE_WRAP_STYLE} data-expanded={expanded} tabIndex={0}><code>{shown.map((line, i) => <span key={i} className={isErrorLine(line) ? "fd-log-line fd-log-error" : "fd-log-line"}><i aria-hidden>{i + 1}</i><span className="fd-log-text">{line || " "}</span></span>)}</code></pre>
+    <pre className="fd-log-pre" style={PRE_WRAP_STYLE} data-expanded={expanded} tabIndex={0}><code>{shown.map((line, i) => <span key={i} className={isErrorLine(line) ? "fd-log-line fd-log-error" : "fd-log-line"}><i aria-hidden>{i + 1}</i><span className={isRuleLine(line) ? "fd-log-text fd-log-rule" : "fd-log-text"}>{line || " "}</span></span>)}</code></pre>
     {long && <button type="button" className="fd-log-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <ChevronDown size={14} aria-hidden style={{ transition: "transform .25s var(--ease-spring)", transform: expanded ? "rotate(180deg)" : "none" }} />
       {expanded ? "Collapse" : `Show all ${block.lines} lines`}

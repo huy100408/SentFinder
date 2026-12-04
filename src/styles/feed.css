@@ -32,10 +32,10 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   scroll-behavior: smooth;
-  padding: 24px 24px 20px;
+  padding: 30px 24px 20px;
   /* soft fade under the channel bar so scrolled lines never look cut off */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.35) 14px, #000 34px);
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.35) 14px, #000 34px);
 }
 .fd-list {
   display: flex;
@@ -440,6 +440,7 @@
 
 /* ───────── log / terminal blocks: always wrap, never scroll sideways ───────── */
 .fd-log {
+  container-type: inline-size;
   min-width: 0;
   max-width: 100%;
   margin-top: 8px;
@@ -501,6 +502,7 @@
   word-break: break-word;
   color: var(--ink);
   font: 12.5px/1.55 var(--fd-mono);
+  font-size: clamp(10.5px, calc((100cqi - 26px) / 49), 12.5px);
   tab-size: 4;
 }
 .fd-log-pre[data-expanded="true"] { max-height: min(60vh, 520px); overflow-y: auto; }
@@ -758,3 +760,6 @@
   .fd-typing i,
   .fd-pipeline li[data-state="current"] { animation: none; }
 }
+
+/* rule-only lines (───, ===) clip to the card width instead of wrapping into a stub */
+.fd-log-rule { display: inline-block; max-width: calc(100% - 3em); overflow: hidden; white-space: pre; vertical-align: top; }
