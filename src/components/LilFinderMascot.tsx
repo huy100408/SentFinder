@@ -1,25 +1,81 @@
 import { motion, useReducedMotion } from "motion/react";
 
-export function LilFinderMascot({ className = "h-16 w-16", waving = true, bouncing = false, thinking = false }: { className?: string; waving?: boolean; bouncing?: boolean; thinking?: boolean }) {
+export type MascotMood = "idle" | "working" | "excited";
+
+export interface LilFinderMascotProps {
+  /** Pixel size of the (square) mascot. Defaults to 64 unless `className` sizes it. */
+  size?: number;
+  mood?: MascotMood;
+  /** Continuous gentle breathing float (default true). */
+  float?: boolean;
+  className?: string;
+  /** @deprecated use `mood="working"` */
+  thinking?: boolean;
+  /** @deprecated use `mood="excited"` */
+  bouncing?: boolean;
+  /** @deprecated use `float` */
+  waving?: boolean;
+}
+
+const SPARKS = [
+  { top: "2%", left: "6%", delay: 0, s: 0.9 },
+  { top: "10%", left: "84%", delay: 0.45, s: 1 },
+  { top: "58%", left: "-8%", delay: 0.9, s: 0.7 },
+  { top: "74%", left: "92%", delay: 1.3, s: 0.8 },
+];
+
+function Star() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" width="100%" height="100%">
+      <path d="M12 0c.9 6.5 3.5 9.1 12 12-8.5 2.9-11.1 5.5-12 12-.9-6.5-3.5-9.1-12-12C8.5 9.1 11.1 6.5 12 0z" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** The 3D two-tone blue Lil Finder mascot (public/lil-finder.png) with mood-driven motion. */
+export function LilFinderMascot({ size, mood: moodProp, float, className, thinking, bouncing, waving }: LilFinderMascotProps) {
   const reduce = useReducedMotion();
-  return <motion.svg viewBox="0 0 72 72" role="img" aria-label={thinking ? "Lil Finder thinking" : "Lil Finder"} className={`sf-mascot ${className}`}
-    initial={bouncing && !reduce ? { scale: 0.75 } : false}
-    animate={reduce ? undefined : waving || thinking ? { scale: 1, y: [0, -3.5, 0] } : { scale: 1 }}
-    transition={{ y: { duration: thinking ? 1.4 : 3.6, repeat: Infinity, ease: "easeInOut" }, scale: { type: "spring", stiffness: 270, damping: 17 } }}>
-    <ellipse cx="36" cy="63" rx="20" ry="3" fill="currentColor" opacity=".12" />
-    <path d="M18 55c0-10 8-17 18-17s18 7 18 17v4H18z" fill="#2d7561" />
-    <path d="M24 60v-6m24 6v-6" stroke="#163c36" strokeWidth="4" strokeLinecap="round" />
-    <path d="M36 19v-8" stroke="#35594d" strokeWidth="3" strokeLinecap="round" />
-    <motion.circle cx="36" cy="9" r="4" fill="#f3ae68" animate={!reduce && thinking ? { opacity: [1, 0.35, 1] } : { opacity: 1 }} transition={{ duration: 0.65, repeat: thinking && !reduce ? Infinity : 0 }} />
-    <rect x="10" y="20" width="52" height="31" rx="14" fill="#1a443a" />
-    <rect x="13" y="18" width="46" height="31" rx="14" fill="#93c9ad" />
-    <path d="M36 18h9a14 14 0 0 1 14 14v3a14 14 0 0 1-14 14h-9z" fill="#73b899" />
-    <rect x="18" y="24" width="36" height="19" rx="8" fill="#ebf6dc" />
-    <motion.g style={{ transformOrigin: "36px 33px" }} animate={!reduce && (waving || thinking) ? { scaleY: [1, 1, 0.12, 1, 1] } : undefined} transition={{ duration: 5.3, times: [0, 0.78, 0.8, 0.83, 1], repeat: Infinity }}>
-      <path d={thinking ? "M25 33h7m8 0h7" : "M28 31v4m16-4v4"} stroke="#173f36" strokeWidth="2.8" strokeLinecap="round" />
-    </motion.g>
-    <path d={thinking ? "M34 38h4" : "M33 37q3 3 6 0"} stroke="#2b6554" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-    <path d="m36 51 4 3-4 5-4-5z" fill="#ffcb83" />
-    {thinking && <path d="M57 12h8m-4-4v8" stroke="#f3ae68" strokeWidth="2" strokeLinecap="round" />}
-  </motion.svg>;
+  const mood: MascotMood = moodProp ?? (bouncing ? "excited" : thinking ? "working" : "idle");
+  const floating = float ?? waving ?? true;
+  const dim = size ?? (className ? undefined : 64);
+  const style = dim ? { width: dim, height: dim } : undefined;
+
+  let animate: Record<string, number | number[]> = { y: 0, rotate: 0, scale: 1 };
+  let transition: Record<string, unknown> = { type: "spring", stiffness: 260, damping: 18 };
+  if (!reduce) {
+    if (mood === "excited") {
+      animate = { y: [0, -18, 0, -7, 0], rotate: [0, -12, 9, -4, 0], scale: [1, 1.14, 0.96, 1.05, 1] };
+      transition = { duration: 0.95, ease: "easeOut", times: [0, 0.3, 0.55, 0.78, 1] };
+    } else if (floating) {
+      animate = { y: [0, mood === "working" ? -3 : -5, 0], rotate: 0, scale: 1 };
+      transition = { y: { duration: mood === "working" ? 1.8 : 3.4, repeat: Infinity, ease: "easeInOut" } };
+    }
+  }
+
+  return (
+    <motion.span
+      className={`lf-mascot ${className ?? ""}`}
+      data-mood={mood}
+      style={style}
+      animate={animate}
+      transition={transition}
+      whileHover={reduce ? undefined : { y: -7, rotate: -8, scale: 1.1, transition: { type: "spring", stiffness: 420, damping: 12 } }}
+    >
+      <img src="/lil-finder.png" alt="Lil Finder" draggable={false} className="lf-mascot-img" />
+      {mood === "working" &&
+        SPARKS.map((sp, i) => (
+          <motion.i
+            key={i}
+            className="lf-spark"
+            data-testid="lf-spark"
+            style={{ top: sp.top, left: sp.left, width: `${sp.s * 22}%`, height: `${sp.s * 22}%` }}
+            initial={{ opacity: reduce ? 0.8 : 0, scale: reduce ? 1 : 0.3 }}
+            animate={reduce ? { opacity: 0.8, scale: 1 } : { opacity: [0, 1, 0], scale: [0.3, 1, 0.3], rotate: [0, 45, 90] }}
+            transition={reduce ? { duration: 0 } : { duration: 1.6, repeat: Infinity, delay: sp.delay, ease: "easeInOut" }}
+          >
+            <Star />
+          </motion.i>
+        ))}
+    </motion.span>
+  );
 }

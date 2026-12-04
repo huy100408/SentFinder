@@ -53,10 +53,25 @@ describe("LilFinderCatchUp", () => {
     render(<LilFinderCatchUp workspaceId="w1" onDock={onDock} onScrollToEvent={() => {}} />);
     await screen.findByText("Hey! Welcome to Demo!");
     expect(screen.getByText("Build · @codex")).toBeTruthy();
-    fireEvent.click(screen.getByText("Open crew feed"));
+    fireEvent.click(screen.getByText("Got it, thanks Lil Finder!"));
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("mark_caught_up", { workspaceId: "w1" });
     });
     expect(onDock).toHaveBeenCalled();
+  });
+
+  it("offers buttons to open the AI panel", async () => {
+    const onOpenFinder = vi.fn();
+    render(<LilFinderCatchUp workspaceId="w1" onDock={() => {}} onScrollToEvent={() => {}} onOpenFinder={onOpenFinder} />);
+    await screen.findByText("Hey! Welcome to Demo!");
+    fireEvent.click(screen.getByRole("button", { name: /Chat with Lil Finder/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Catch me up/ }));
+    expect(onOpenFinder.mock.calls).toEqual([["chat"], ["catchup"]]);
+  });
+
+  it("says all quiet when nothing happened", async () => {
+    Object.assign(digest, { first_join: false, completed: [], total_events: 0 });
+    render(<LilFinderCatchUp workspaceId="w1" onDock={() => {}} onScrollToEvent={() => {}} />);
+    expect(await screen.findByText("Welcome back — all quiet")).toBeTruthy();
   });
 });

@@ -1,8 +1,8 @@
 import type { AgentStatus, Platform } from "../lib/types";
 
-function HermesSvg() {
+function HermesSvg({ size }: { size: number }) {
   return (
-    <svg viewBox="0 0 32 32" className="h-7 w-7">
+    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
       <circle cx="16" cy="16" r="15" fill="#6d28d9" />
       <path d="M8 20c2-8 14-8 16 0" fill="#fbbf24" />
       <circle cx="12" cy="13" r="2" fill="#fff" />
@@ -10,9 +10,9 @@ function HermesSvg() {
     </svg>
   );
 }
-function CodexSvg() {
+function CodexSvg({ size }: { size: number }) {
   return (
-    <svg viewBox="0 0 32 32" className="h-7 w-7">
+    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
       <rect x="2" y="2" width="28" height="28" rx="8" fill="#111827" />
       <text x="16" y="21" textAnchor="middle" fontSize="12" fill="#34d399" fontFamily="monospace">
         {">_"}
@@ -20,9 +20,9 @@ function CodexSvg() {
     </svg>
   );
 }
-function ClaudeSvg() {
+function ClaudeSvg({ size }: { size: number }) {
   return (
-    <svg viewBox="0 0 32 32" className="h-7 w-7">
+    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
       <circle cx="16" cy="16" r="15" fill="#d97706" />
       <path d="M10 20 L16 8 L22 20 Z" fill="#fff" />
     </svg>
@@ -54,41 +54,34 @@ export function DeviceIcon({ platform }: { platform: Platform }) {
       </svg>
     );
   }
+  if (platform === "linux") {
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4" aria-label="Linux" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="14" rx="2.5" />
+        <path d="m7.5 9 3 2.5-3 2.5M12.5 14h4M8 21h8" />
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 0 24 24" className="h-4 w-4">
+    <svg viewBox="0 0 24 24" className="h-4 w-4" aria-label="Device">
       <circle cx="12" cy="12" r="8" fill="currentColor" />
     </svg>
   );
 }
 
-export function AgentAvatar({
-  handle,
-  status,
-}: {
-  handle: string;
-  status?: AgentStatus;
-}) {
+export function AgentAvatar({ handle, status, size = 28 }: { handle: string; status?: AgentStatus; size?: number }) {
   const h = handle.replace(/^@/, "").toLowerCase();
   const family = h.split("-")[0];
-  const icon = family === "hermes" ? <HermesSvg /> : family === "codex" ? <CodexSvg /> : family === "claude" ? <ClaudeSvg /> : (
-    <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-xs text-white">
-      {h.slice(0, 1).toUpperCase()}
-    </div>
-  );
+  const icon =
+    family === "hermes" ? <HermesSvg size={size} /> : family === "codex" ? <CodexSvg size={size} /> : family === "claude" ? <ClaudeSvg size={size} /> : (
+      <div className="sf-avatar-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }}>{h.slice(0, 1).toUpperCase()}</div>
+    );
   return (
-    <div className="relative inline-flex" title={`${h}${status ? ` · ${status}` : ""}`}>
-      <div>{icon}</div>
-      {status === "idle" && <span className="sf-avatar-presence sf-presence" aria-label="Online" />}
-      {status === "working" && (
-        <span className="absolute -bottom-0.5 -right-0.5 flex gap-0.5">
-          <i className="h-1 w-1 rounded-full bg-[var(--accent)]" style={{ animation: "dots 1s infinite" }} />
-          <i className="h-1 w-1 rounded-full bg-[var(--accent)]" style={{ animation: "dots 1s 0.2s infinite" }} />
-          <i className="h-1 w-1 rounded-full bg-[var(--accent)]" style={{ animation: "dots 1s 0.4s infinite" }} />
-        </span>
-      )}
-      {status === "awaiting_approval" && (
-        <span className="anim-pulse-amber absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-400" />
-      )}
+    <div className="sf-avatar" data-status={status} style={{ width: size, height: size }} title={`${h}${status ? ` · ${status.replaceAll("_", " ")}` : ""}`}>
+      {icon}
+      {status === "idle" && <span className="sf-dot sf-dot-ok" aria-label="Online" />}
+      {status === "working" && <span className="sf-dot sf-dot-sky sf-dot-pulse" aria-label="Working" />}
+      {status === "awaiting_approval" && <span className="sf-dot sf-dot-warn sf-dot-pulse" aria-label="Awaiting approval" />}
     </div>
   );
 }

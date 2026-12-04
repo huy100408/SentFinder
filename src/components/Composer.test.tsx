@@ -35,3 +35,24 @@ describe("Composer autocomplete", () => {
     expect(input.value).toBe("@claude ");
   });
 });
+
+describe("Composer pill", () => {
+  it("renders the floating pill with + attach, Quick-Routing and a Send pill", () => {
+    render(<Composer workspaceId="w1" agents={[]} quickRouting />);
+    expect(screen.getByPlaceholderText("Message the crew… @mention an agent")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeTruthy();
+    expect(screen.getByText("Quick-Routing")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send" }).className).toContain("lf-send");
+  });
+
+  it("shows agent device and status in the mention popover", () => {
+    const agent = { handle: "hermes", display_name: "Hermes", device_id: "d1", status: "working" as const, last_active: 0 };
+    const device = { id: "d1", name: "Mac", platform: "macos" as const, connection: "direct_lan" as const, ping_ms: 1, last_seen_timestamp: 0, is_host: false };
+    render(<Composer workspaceId="w1" agents={["hermes"]} agentDetails={[agent]} devices={[device]} quickRouting />);
+    const input = screen.getByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "@her", selectionStart: 4 } });
+    const menu = screen.getByTestId("mention-menu");
+    expect(menu.textContent).toContain("@hermes");
+    expect(menu.textContent).toContain("Mac · working");
+  });
+});

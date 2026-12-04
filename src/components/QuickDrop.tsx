@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/api";
 import type { ClipboardPayload } from "../lib/types";
+import { LilFinderMascot } from "./LilFinderMascot";
 
 const LAST = "sf.lastWorkspace";
 
@@ -46,32 +47,34 @@ export function QuickDrop() {
   }
 
   return (
-    <div className="flex h-full flex-col gap-2 p-3">
-      <div className="text-xs font-semibold">Quick Drop</div>
+    <div className="lf-quickdrop">
+      <div className="lf-qd-head">
+        <LilFinderMascot size={30} />
+        <span>Quick Drop</span>
+        <small>Esc to close</small>
+      </div>
       {clip.kind === "image" && clip.png_base64 && (
-        <img
-          alt="clipboard"
-          className="max-h-24 rounded-xl object-contain"
-          src={`data:image/png;base64,${clip.png_base64}`}
-        />
+        <img alt="clipboard" className="lf-qd-img" src={`data:image/png;base64,${clip.png_base64}`} />
       )}
-      {clip.kind === "text" && <p className="line-clamp-3 text-xs">{clip.text}</p>}
-      {clip.kind === "empty" && <p className="text-xs text-[var(--muted)]">Clipboard empty</p>}
-      <select value={agent} onChange={(e) => setAgent(e.target.value)} className="rounded-xl border border-[var(--border)] px-2 py-1 text-sm">
-        <option value="hermes">@hermes</option>
-        <option value="codex">@codex</option>
-        <option value="claude">@claude</option>
-      </select>
-      <input
-        autoFocus
-        value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void send();
-        }}
-        placeholder="Prompt"
-        className="rounded-xl border border-[var(--border)] px-2 py-1 text-sm"
-      />
+      {clip.kind === "text" && <p className="lf-qd-text">{clip.text}</p>}
+      {clip.kind === "empty" && <p className="lf-qd-empty">Clipboard empty</p>}
+      <div className="lf-qd-row">
+        <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)} className="lf-input">
+          <option value="hermes">@hermes</option>
+          <option value="codex">@codex</option>
+          <option value="claude">@claude</option>
+        </select>
+        <input
+          autoFocus
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send();
+          }}
+          placeholder="Prompt — Enter to send"
+          className="lf-input lf-grow"
+        />
+      </div>
     </div>
   );
 }

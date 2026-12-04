@@ -47,3 +47,5 @@ export function splitLogBlocks(text: string): ({ text: string } | { block: LogBl
 }
 
 export const isErrorLine = (line: string) => /\b(?:error|fatal|exception|panic|failed)\b/i.test(line);
+
+export const countErrorLines = (text: string) => text.split("\n").filter(isErrorLine).length;

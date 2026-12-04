@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Modal } from "./Surfaces";
+import { useEffect, useState } from "react";
+import { Plus, Sparkles, Trash2 } from "lucide-react";
+import { Modal } from "./Modal";
 import * as api from "../lib/api";
 import type { Platform, Rule, RuleActionKind, TriggerKind } from "../lib/types";
 
@@ -16,21 +17,33 @@ const PRESET: Rule = {
   },
 };
 
+/** Rules editor rendered inside the shared spring Modal. `open` defaults to true (mount = open). */
 export function RulesEditor({
   workspaceId,
   rules,
   onClose,
+  open = true,
 }: {
   workspaceId: string;
   rules: Rule[];
   onClose: () => void;
+  open?: boolean;
 }) {
-  const [draft, setDraft] = useState<Rule[]>(rules.length ? rules : []);
+  const [draft, setDraft] = useState<Rule[]>(rules);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (open) { setDraft(rules); setError(""); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  function patch(i: number, change: (r: Rule) => Rule) {
+    setDraft((d) => d.map((r, j) => (j === i ? change(r) : r)));
+  }
   function addPreset() {
     setDraft((d) => [...d, { ...PRESET, id: crypto.randomUUID() }]);
   }
-
   function addBlank() {
     setDraft((d) => [
       ...d,
@@ -43,110 +56,56 @@ export function RulesEditor({
       },
     ]);
   }
+  async function save() {
+    setSaving(true); setError("");
+    try { await api.saveRules(workspaceId, draft); onClose(); }
+    catch { setError("Could not save the rules. Try again."); }
+    finally { setSaving(false); }
+  }
 
   return (
-    <Modal title="Rules" onClose={onClose} wide>
-        <p className="text-sm text-[var(--muted)]">IF trigger THEN action</p>
-        <div className="mt-4 space-y-4">
-          {draft.map((r, i) => (
-            <div key={r.id} className="rounded-2xl border border-[var(--border)] p-3 text-sm">
-              <input
-                className="w-full bg-transparent font-medium"
-                value={r.name}
-                onChange={(e) => {
-                  const n = [...draft];
-                  n[i] = { ...r, name: e.target.value };
-                  setDraft(n);
-                }}
-              />
-              <div className="mt-2 flex flex-wrap gap-2">
-                <span>IF</span>
-                <select
-                  value={r.trigger.kind}
-                  onChange={(e) => {
-                    const n = [...draft];
-                    n[i] = { ...r, trigger: { ...r.trigger, kind: e.target.value as TriggerKind } };
-                    setDraft(n);
-                  }}
-                >
-                  <option value="image_dropped">image dropped</option>
-                  <option value="message_posted">message posted</option>
-                  <option value="task_completed">task completed</option>
-                  <option value="mention">mention</option>
-                </select>
-                <select
-                  value={r.trigger.platform ?? ""}
-                  onChange={(e) => {
-                    const n = [...draft];
-                    n[i] = {
-                      ...r,
-                      trigger: { ...r.trigger, platform: (e.target.value || null) as Platform | null },
-                    };
-                    setDraft(n);
-                  }}
-                >
-                  <option value="">any platform</option>
-                  <option value="windows">Windows</option>
-                  <option value="macos">macOS</option>
-                  <option value="ios">iOS</option>
-                </select>
-                <span>THEN</span>
-                <select
-                  value={r.action.kind}
-                  onChange={(e) => {
-                    const n = [...draft];
-                    n[i] = { ...r, action: { ...r.action, kind: e.target.value as RuleActionKind } };
-                    setDraft(n);
-                  }}
-                >
-                  <option value="forward_to_agent">forward to agent</option>
-                  <option value="assign_task">assign task</option>
-                  <option value="trigger_pipeline">trigger pipeline</option>
-                </select>
-                <input
-                  placeholder="@agent"
-                  value={r.action.agent ?? ""}
-                  onChange={(e) => {
-                    const n = [...draft];
-                    n[i] = { ...r, action: { ...r.action, agent: e.target.value || null } };
-                    setDraft(n);
-                  }}
-                />
-                <input
-                  className="min-w-48 flex-1"
-                  placeholder="prompt"
-                  value={r.action.prompt ?? ""}
-                  onChange={(e) => {
-                    const n = [...draft];
-                    n[i] = { ...r, action: { ...r.action, prompt: e.target.value || null } };
-                    setDraft(n);
-                  }}
-                />
-              </div>
-              <button className="mt-2 text-xs text-rose-500" onClick={() => setDraft(draft.filter((_, j) => j !== i))}>
-                Remove
-              </button>
+    <Modal open={open} onClose={onClose} title="Rules" wide>
+      <p className="lf-muted">IF trigger THEN action</p>
+      {draft.length === 0 && <p className="lf-empty-line">No rules yet. Add one, or start from a preset.</p>}
+      <div className="lf-cards">
+        {draft.map((r, i) => (
+          <div key={r.id} className="lf-card">
+            <input className="lf-input lf-title-input" aria-label="Rule name" value={r.name} onChange={(e) => patch(i, (x) => ({ ...x, name: e.target.value }))} />
+            <div className="lf-row">
+              <span className="lf-kw">IF</span>
+              <select className="lf-input" aria-label="Trigger" value={r.trigger.kind} onChange={(e) => patch(i, (x) => ({ ...x, trigger: { ...x.trigger, kind: e.target.value as TriggerKind } }))}>
+                <option value="image_dropped">image dropped</option>
+                <option value="message_posted">message posted</option>
+                <option value="task_completed">task completed</option>
+                <option value="mention">mention</option>
+              </select>
+              <select className="lf-input" aria-label="Platform" value={r.trigger.platform ?? ""} onChange={(e) => patch(i, (x) => ({ ...x, trigger: { ...x.trigger, platform: (e.target.value || null) as Platform | null } }))}>
+                <option value="">any platform</option>
+                <option value="windows">Windows</option>
+                <option value="macos">macOS</option>
+                <option value="ios">iOS</option>
+              </select>
+              <span className="lf-kw">THEN</span>
+              <select className="lf-input" aria-label="Action" value={r.action.kind} onChange={(e) => patch(i, (x) => ({ ...x, action: { ...x.action, kind: e.target.value as RuleActionKind } }))}>
+                <option value="forward_to_agent">forward to agent</option>
+                <option value="assign_task">assign task</option>
+                <option value="trigger_pipeline">trigger pipeline</option>
+              </select>
+              <input className="lf-input lf-w-agent" aria-label="Agent" placeholder="@agent" value={r.action.agent ?? ""} onChange={(e) => patch(i, (x) => ({ ...x, action: { ...x.action, agent: e.target.value || null } }))} />
+              <input className="lf-input lf-grow" aria-label="Prompt" placeholder="prompt" value={r.action.prompt ?? ""} onChange={(e) => patch(i, (x) => ({ ...x, action: { ...x.action, prompt: e.target.value || null } }))} />
             </div>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button className="rounded-full bg-[var(--bubble)] px-3 py-1" onClick={addBlank}>
-            Add rule
-          </button>
-          <button className="rounded-full bg-[var(--bubble)] px-3 py-1" onClick={addPreset}>
-            Preset: image → @hermes
-          </button>
-          <button
-            className="rounded-full bg-[var(--accent)] px-4 py-1 text-white"
-            onClick={async () => {
-              await api.saveRules(workspaceId, draft);
-              onClose();
-            }}
-          >
-            Save
-          </button>
-          <button onClick={onClose}>Cancel</button>
-        </div>
+            <button type="button" className="lf-danger-link" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}><Trash2 size={13} /> Remove</button>
+          </div>
+        ))}
+      </div>
+      {error && <p className="lf-error" role="alert">{error}</p>}
+      <div className="lf-actions">
+        <button type="button" className="lf-btn lf-btn-soft" onClick={addBlank}><Plus size={14} /> Add rule</button>
+        <button type="button" className="lf-btn lf-btn-soft" onClick={addPreset}><Sparkles size={14} /> Preset: image → @hermes</button>
+        <span className="lf-spacer" />
+        <button type="button" className="lf-btn lf-btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="lf-btn lf-btn-primary" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save"}</button>
+      </div>
     </Modal>
   );
 }

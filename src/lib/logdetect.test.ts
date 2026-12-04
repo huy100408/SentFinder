@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectLog, fenceLog, splitLogBlocks } from "./logdetect";
+import { countErrorLines, detectLog, fenceLog, isErrorLine, splitLogBlocks } from "./logdetect";
 
 describe("log detector", () => {
   it.each([
@@ -21,5 +21,13 @@ describe("log detector", () => {
     expect(splitLogBlocks(`Details:\n${fenceLog(log)}\nThanks!`)).toEqual([
       { text: "Details:\n" }, { block: { ...log, text: "ERROR failure\n```" } }, { text: "Thanks!" },
     ]);
+  });
+});
+
+describe("error lines", () => {
+  it("counts only genuine error markers", () => {
+    expect(isErrorLine("build failed: 2 errors")).toBe(true);
+    expect(countErrorLines("ok\nERROR boom\nall fine\nfatal: nope")).toBe(2);
+    expect(countErrorLines("terror free")).toBe(0);
   });
 });

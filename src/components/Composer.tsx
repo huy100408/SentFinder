@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, Paperclip, Terminal, X } from "lucide-react";
+import { Paperclip, Plus, Terminal, X } from "lucide-react";
 import * as api from "../lib/api";
 import { extractPartialMention, mentionCandidates, replaceMention } from "../lib/mentions";
 import { fenceLog, LOG_LABEL, splitLogBlocks, type LogBlock } from "../lib/logdetect";
@@ -26,6 +26,7 @@ export function Composer({ workspaceId, agents, quickRouting, agentDetails = [],
   const showing = open && cands.length > 0;
   const selected = Math.min(idx, cands.length - 1);
   const canSend = Boolean(text.trim() || attachments.length || logs.length);
+  const lines = Math.min(5, Math.max(1, text.split("\n").length));
 
   function updateMention(v: string, caret: number) {
     const partial = extractPartialMention(v, caret);
@@ -97,33 +98,37 @@ export function Composer({ workspaceId, agents, quickRouting, agentDetails = [],
     setLogs((prev) => [...prev, ...staged]);
     setOpen(false);
   }
-  return <div className="sf-composer-shell"><div className="sf-composer">
-    <AnimatePresence>{showing && <motion.ul id={menuId} role="listbox" aria-label="Mention an agent" data-testid="mention-menu" className="sf-mention-menu" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }}>
-      <li className="sf-label" role="presentation">Mention an agent</li>
+
+  return <div className="lf-composer-shell"><div className="lf-composer">
+    <AnimatePresence>{showing && <motion.ul id={menuId} role="listbox" aria-label="Mention an agent" data-testid="mention-menu" className="lf-mention-menu"
+      style={{ transformOrigin: "bottom left" }} initial={{ opacity: 0, y: 10, scale: 0.94 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.96 }} transition={{ type: "spring", stiffness: 420, damping: 28 }}>
+      <li className="lf-label lf-mention-title" role="presentation">Mention an agent</li>
       {cands.map((handle, i) => {
         const agent = agentDetails.find((a) => a.handle.toLowerCase() === handle);
         const device = devices.find((d) => d.id === agent?.device_id);
         const status = device?.connection === "offline" ? "Offline" : agent?.status.replaceAll("_", " ") ?? (handle === "all" ? "Notify all agents" : "Not registered");
-        return <li id={`${menuId}-${i}`} key={handle} role="option" aria-selected={i === selected} className="sf-mention-option" onMouseDown={(e) => e.preventDefault()} onClick={() => applyMention(handle)}><AgentAvatar handle={handle} status={device?.connection === "offline" ? undefined : agent?.status} /><span><strong>@{handle}</strong><small>{device?.name ? `${device.name} · ` : ""}{status}</small></span></li>;
+        return <li id={`${menuId}-${i}`} key={handle} role="option" aria-selected={i === selected} className="lf-mention-option" onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setIdx(i)} onClick={() => applyMention(handle)}>
+          <AgentAvatar handle={handle} status={device?.connection === "offline" ? undefined : agent?.status} />
+          <span className="lf-mention-text"><strong>@{handle}</strong><small>{device?.name ? `${device.name} · ` : ""}{status}</small></span>
+        </li>;
       })}
     </motion.ul>}</AnimatePresence>
-    <AnimatePresence initial={false}>{logs.map(({ id, block }) => <motion.div layout key={id} className="sf-log-chip" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+    <AnimatePresence initial={false}>{logs.map(({ id, block }) => <motion.div layout key={id} className="lf-log-chip" initial={{ opacity: 0, y: 8, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} transition={{ type: "spring", stiffness: 420, damping: 30 }}>
       <Terminal size={16} /><div><strong>{LOG_LABEL[block.kind]} · {block.lines} {block.lines === 1 ? "line" : "lines"}</strong><code>{block.text.trim().split("\n")[0]}</code></div>
-      <button className="sf-btn sf-icon" aria-label="Remove log block" onClick={() => setLogs((prev) => prev.filter((v) => v.id !== id))}><X size={14} /></button>
+      <button type="button" className="lf-icon-btn" aria-label="Remove log block" onClick={() => setLogs((prev) => prev.filter((v) => v.id !== id))}><X size={14} /></button>
     </motion.div>)}</AnimatePresence>
-    {!!attachments.length && <div className="sf-attachments">{attachments.map((a, i) => <button key={`${a.id}-${i}`} className="sf-btn" onClick={() => setAttachments((prev) => prev.filter((_, n) => n !== i))} aria-label={`Remove ${a.name}`}><Paperclip size={13} />{a.name}<X size={13} /></button>)}</div>}
-    {error && <p className="sf-error" role="alert">{error}</p>}
-    <textarea ref={inputRef} className="sf-compose-input" data-testid="composer-input" aria-label="Message the crew" aria-autocomplete="list" aria-controls={showing ? menuId : undefined} aria-activedescendant={showing ? `${menuId}-${selected}` : undefined} rows={Math.min(5, Math.max(1, text.split("\n").length))} value={text} disabled={busy}
-      onChange={(e) => { setText(e.target.value); updateMention(e.target.value, e.target.selectionStart); }} onClick={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)} onKeyDown={onKey} onBlur={() => setOpen(false)} onPaste={onPaste}
-      placeholder="Message the crew… @mention an agent" />
-    <div className="sf-compose-actions">
-      <button type="button" className="sf-btn sf-icon" title="Attach file" aria-label="Attach file" disabled={busy} onClick={attach}><Paperclip size={17} /></button>
-      <span className="sf-compose-hint">Enter to send <span>·</span> Shift + Enter for a new line</span>
-      <label><input type="checkbox" checked={quickRouting} onChange={async () => {
+    {!!attachments.length && <div className="lf-attachments">{attachments.map((a, i) => <button type="button" key={`${a.id}-${i}`} className="lf-chip" onClick={() => setAttachments((prev) => prev.filter((_, n) => n !== i))} aria-label={`Remove ${a.name}`}><Paperclip size={13} />{a.name}<X size={13} /></button>)}</div>}
+    {error && <p className="lf-error lf-composer-error" role="alert">{error}</p>}
+    <div className={`lf-pill ${lines > 1 ? "lf-pill-multi" : ""}`}>
+      <button type="button" className="lf-plus" title="Attach file" aria-label="Attach file" disabled={busy} onClick={attach}><Plus size={18} /></button>
+      <textarea ref={inputRef} className="lf-compose-input" data-testid="composer-input" aria-label="Message the crew" aria-autocomplete="list" aria-controls={showing ? menuId : undefined} aria-activedescendant={showing ? `${menuId}-${selected}` : undefined} rows={lines} value={text} disabled={busy}
+        onChange={(e) => { setText(e.target.value); updateMention(e.target.value, e.target.selectionStart); }} onClick={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)} onKeyDown={onKey} onBlur={() => setOpen(false)} onPaste={onPaste}
+        placeholder="Message the crew… @mention an agent" />
+      <label className="lf-quick"><span>Quick-Routing</span><input type="checkbox" className="lf-check" checked={quickRouting} onChange={async () => {
         try { const next = await api.setSecurity(workspaceId, { quickRouting: !quickRouting }); onSecurity?.(next); }
         catch { setError("Could not update quick routing."); }
-      }} /> Quick routing</label>
-      <button type="button" className="sf-btn sf-primary" disabled={!canSend || busy} onClick={send}>{busy ? "Sending…" : "Send"}<ArrowUp size={16} /></button>
+      }} /></label>
+      <button type="button" className="lf-send" disabled={!canSend || busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
     </div>
   </div></div>;
 }

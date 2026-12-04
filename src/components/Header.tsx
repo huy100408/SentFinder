@@ -1,11 +1,25 @@
-import { useState } from "react";
-import { GitBranch, ListChecks, Moon, Radio, ShieldCheck, Sun } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { GitBranch, ListChecks, Moon, Radio, Sun } from "lucide-react";
 import * as api from "../lib/api";
-import { toggleTheme, type ThemeName } from "../lib/theme";
+import { THEME_LABEL, toggleTheme, type ThemeName } from "../lib/theme";
 import type { WorkspaceFile, WorkspaceState } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 
 export type Panel = "rules" | "pipelines" | "finder" | "live" | null;
+
+/** Shared across all panel pills so the active highlight glides between them. */
+function PanelPill({ active, label, icon, onClick, keys, title, className = "" }: {
+  active: boolean; label: string; icon: ReactNode; onClick: () => void; keys?: string; title?: string; className?: string;
+}) {
+  return (
+    <button type="button" className={`sf-pill ${className}`} aria-pressed={active} aria-label={label} aria-keyshortcuts={keys} title={title ?? label} onClick={onClick}>
+      {active && <motion.span layoutId="sf-pill-highlight" className="sf-pill-highlight" transition={{ type: "spring", stiffness: 520, damping: 38 }} />}
+      <span className="sf-pill-icon" aria-hidden>{icon}</span>
+      <span className="sf-pill-label">{label}</span>
+    </button>
+  );
+}
 
 export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onError, thinking }: {
   state: WorkspaceState; theme: ThemeName; setTheme: (t: ThemeName) => void; panel: Panel; onPanel: (p: Panel) => void;
@@ -13,25 +27,45 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
 }) {
   const gate = state.workspace.security.safety_gate;
   const [saving, setSaving] = useState(false);
-  return <header className="sf-header">
-    <div className="sf-header-title"><p className="sf-kicker">Workspace overview</p><h1>{state.workspace.name}</h1></div>
-    <nav className="sf-header-tools" aria-label="Workspace tools">
-      <button className="sf-btn" aria-pressed={panel === "rules"} onClick={() => onPanel("rules")}><ListChecks size={15} /><span>Rules</span></button>
-      <button className="sf-btn" aria-pressed={panel === "pipelines"} onClick={() => onPanel("pipelines")}><GitBranch size={15} /><span>Pipelines</span></button>
-      <button className="sf-btn" aria-pressed={panel === "live"} onClick={() => onPanel("live")}><Radio size={15} /><span>Live screens</span></button>
-      <button className="sf-btn" aria-pressed={gate} disabled={saving} onClick={async () => {
-        setSaving(true);
-        try { onSecurity(await api.setSecurity(state.summary.id, { safetyGate: !gate })); } catch { onError("Could not update the safety gate.", "error"); }
-        finally { setSaving(false); }
-      }}><ShieldCheck size={15} /><span>Safety gate</span></button>
-      <ThemeToggleButton theme={theme} setTheme={setTheme} />
-      <button className="sf-btn sf-finder-btn" aria-pressed={panel === "finder"} aria-keyshortcuts="Control+K Meta+K" onClick={() => onPanel("finder")} title="Lil Finder (Ctrl/⌘ K)"><LilFinderMascot className="h-6 w-6" waving={false} thinking={thinking} /><span>Lil Finder</span></button>
-    </nav>
-  </header>;
+  return (
+    <header className="sf-header">
+      <h1 className="sf-header-title" title={state.workspace.name}>{state.workspace.name}</h1>
+      <nav className="sf-header-tools" aria-label="Workspace tools">
+        <PanelPill active={panel === "rules"} label="Rules" icon={<ListChecks size={15} />} onClick={() => onPanel("rules")} />
+        <PanelPill active={panel === "pipelines"} label="Pipelines" icon={<GitBranch size={15} />} onClick={() => onPanel("pipelines")} />
+        <label className="sf-pill sf-gate" data-on={gate} data-busy={saving} title="Ask for approval before agents run risky actions">
+          <span className="sf-pill-label">Safety Gate</span>
+          <input type="checkbox" className="sf-switch-input" checked={gate} disabled={saving} aria-label="Safety Gate" onChange={async () => {
+            setSaving(true);
+            try { onSecurity(await api.setSecurity(state.summary.id, { safetyGate: !gate })); } catch { onError("Could not update the safety gate.", "error"); }
+            finally { setSaving(false); }
+          }} />
+        </label>
+        <PanelPill active={panel === "live"} label="Live" icon={<Radio size={15} />} onClick={() => onPanel("live")} title="Live screens" />
+        <PanelPill active={panel === "finder"} label="Lil Finder" className="sf-pill-finder" keys="Control+K Meta+K" title="Lil Finder (Ctrl/⌘ K)" onClick={() => onPanel("finder")}
+          icon={<LilFinderMascot size={22} float={false} mood={thinking ? "working" : "idle"} />} />
+        <ThemeToggleButton theme={theme} setTheme={setTheme} />
+      </nav>
+    </header>
+  );
 }
 
 export function ThemeToggleButton({ theme, setTheme }: { theme: ThemeName; setTheme: (t: ThemeName) => void }) {
-  return <button data-testid="theme-toggle" className="sf-btn sf-icon" aria-label="Night theme" aria-pressed={theme === "midnight"} title={theme === "sky" ? "Switch to night theme" : "Switch to day theme"} onClick={() => setTheme(toggleTheme(theme))}>
-    {theme === "sky" ? <Sun size={16} /> : <Moon size={16} />}
-  </button>;
+  const night = theme === "midnight";
+  return (
+    <button type="button" data-testid="theme-toggle" className="sf-pill sf-theme-pill" aria-label={`Theme: ${THEME_LABEL[theme]}. Switch to ${THEME_LABEL[night ? "sky" : "midnight"]}`} title={night ? "Switch to Sky Cloud" : "Switch to Midnight Finder"} onClick={() => setTheme(toggleTheme(theme))}>
+      <span className="sf-pill-icon" aria-hidden>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={theme} style={{ display: "inline-flex" }} initial={{ opacity: 0, rotate: -80, scale: 0.5 }} animate={{ opacity: 1, rotate: 0, scale: 1 }} exit={{ opacity: 0, rotate: 80, scale: 0.5 }} transition={{ duration: 0.18 }}>
+            {night ? <Moon size={15} /> : <Sun size={15} />}
+          </motion.span>
+        </AnimatePresence>
+      </span>
+      <span className="sf-pill-label sf-theme-label">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={theme} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.14 }}>{THEME_LABEL[theme]}</motion.span>
+        </AnimatePresence>
+      </span>
+    </button>
+  );
 }

@@ -33,3 +33,19 @@ export function consecutive(a: FeedEvent | undefined, b: FeedEvent) {
 export function isLiveAnnouncement(text: string) {
   return /^(?:🔴\s*)?.{1,100} (?:is sharing (?:its|their|the) screen live|(?:has )?stopped sharing (?:its|their|the) screen)\b/i.test(text.trim());
 }
+
+/** True for something typed by a person on this device (not an agent running here). */
+export function isOwnEvent(event: FeedEvent | undefined, agents: string[], thisDeviceId: string) {
+  if (!event || event.device_id !== thisDeviceId || (event.kind !== "message" && event.kind !== "image")) return false;
+  return !agents.some((a) => feedAuthor(a) === feedAuthor(event.author));
+}
+
+/** Strips blank edge lines (keeps inner indentation) so pre-wrapped prose has no phantom gaps. */
+export const trimBlankEdges = (text: string) => text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "");
+
+/** Ids that are new compared with the ones already shown; history batches are never "fresh". */
+export function freshIds(known: ReadonlySet<string> | null, events: FeedEvent[], maxBatch = 4) {
+  if (!known || known.size === 0) return new Set<string>();
+  const added = events.filter((e) => !known.has(e.id));
+  return added.length > maxBatch ? new Set<string>() : new Set(added.map((e) => e.id));
+}

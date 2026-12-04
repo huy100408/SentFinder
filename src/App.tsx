@@ -8,9 +8,8 @@ import { initialWorkspace, LAST_WORKSPACE, shortcutWorkspace, workspaceUnread } 
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { Sidebar } from "./components/Sidebar";
 import { Header, type Panel } from "./components/Header";
-import { LilFinderBuddy } from "./components/LilFinderBuddy";
+import { LilFinderDock } from "./components/LilFinderBuddy";
 import { Composer } from "./components/Composer";
-import { LilFinderCatchUp } from "./components/LilFinderCatchUp";
 
 import { RulesEditor } from "./components/RulesEditor";
 import { PipelineBuilder } from "./components/PipelineBuilder";
@@ -46,7 +45,7 @@ function MainApp() {
   const [loading, setLoading] = useState(api.isTauri());
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<Panel>(null);
-  const [digest, setDigest] = useState(true);
+  const [finderTab, setFinderTab] = useState<"chat" | "catchup">("catchup");
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
   const [thinking, setThinking] = useState(false);
@@ -82,7 +81,6 @@ function MainApp() {
     setState(next);
     setUnread((prev) => workspaceUnread(prev, id, id, "open"));
     try { localStorage.setItem(LAST_WORKSPACE, id); } catch { /* Storage is optional. */ }
-    setDigest(true);
     setHighlight(null);
     setPanel(null);
     setThinking(false);
@@ -163,30 +161,33 @@ function MainApp() {
 
   return <div className="sf-shell">
     <Sidebar state={state} workspaces={workspaces} unread={unread} onSwitch={switchTo} onAdded={added} />
-    <main className="sf-main sf-ambient">
+    <main className="sf-main">
       <Header state={state} theme={theme} setTheme={setTheme} panel={panel} onPanel={toggle} onSecurity={setWorkspace} onError={notify} thinking={thinking} />
       <div className="sf-main-content">
         <div className="sf-channel">
-          <div className="sf-channel-bar"><span><i className="sf-presence" /> Crew feed</span><div className="sf-channel-actions"><button className="sf-btn" aria-pressed={digest} onClick={() => { setHighlight(null); setDigest(!digest); }}>Activity digest</button><LilFinderBuddy active={panel === "finder"} thinking={thinking} onClick={() => toggle("finder")} /></div></div>
-          <Suspense fallback={<div className="sf-feed-loading" role="status">Opening the crew feed…</div>}><AnimatePresence initial={false} mode="wait">
-            {digest ? <motion.div key={`digest-${id}`} className="sf-digest-stage" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <LilFinderCatchUp workspaceId={id} onDock={() => setDigest(false)} onScrollToEvent={(eventId) => { setHighlight(eventId); setDigest(false); }} />
-            </motion.div> : <Feed key={`feed-${id}`} events={events} state={state} highlightId={highlight} onOpenLive={() => setPanel("live")} onError={(msg) => notify(msg, "error")} />}
-          </AnimatePresence></Suspense>
-          <Composer key={id} workspaceId={id} agents={state.workspace.agents.map((a) => a.handle)} agentDetails={state.workspace.agents} devices={devices}
-            quickRouting={state.workspace.security.quick_routing} onSecurity={setWorkspace} onSent={(e) => { mergeEvents(id, [e]); if (active.current === id) { setHighlight(null); setDigest(false); } }} />
+          <div className="sf-ambient" aria-hidden><i /><i /><i /></div>
+          <div className="sf-channel-bar">
+            <span className="sf-channel-name"><i className="sf-dot sf-dot-ok sf-dot-pulse" aria-hidden /> Crew feed</span>
+          </div>
+          <Suspense fallback={<div className="sf-feed-loading" role="status">Opening the crew feed…</div>}>
+            <Feed key={`feed-${id}`} events={events} state={state} highlightId={highlight} onOpenLive={() => setPanel("live")} onError={(msg) => notify(msg, "error")} />
+          </Suspense>
+          <div className="sf-composer-dock">
+            <Composer key={id} workspaceId={id} agents={state.workspace.agents.map((a) => a.handle)} agentDetails={state.workspace.agents} devices={devices}
+              quickRouting={state.workspace.security.quick_routing} onSecurity={setWorkspace} onSent={(e) => { mergeEvents(id, [e]); if (active.current === id) setHighlight(null); }} />
+          </div>
+          <LilFinderDock key={`dock-${id}`} workspaceId={id} events={events} agents={state.workspace.agents} selfDeviceId={state.this_device_id}
+            thinking={thinking} finderOpen={panel === "finder"} onOpenFinder={(tab) => { setFinderTab(tab); setPanel("finder"); }} onScrollToEvent={(eid) => setHighlight(eid)} />
         </div>
         <Suspense fallback={null}><AnimatePresence initial={false} mode="wait">
-          {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} />}
+          {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
           {panel === "live" && <LiveScreens key={`live-${id}`} workspaceId={id} deviceId={state.this_device_id} onClose={() => setPanel(null)} notify={notify} />}
         </AnimatePresence></Suspense>
       </div>
     </main>
-    <AnimatePresence>
-      {panel === "rules" && <RulesEditor key={id} workspaceId={id} rules={state.rules} onClose={() => setPanel(null)} />}
-      {panel === "pipelines" && <PipelineBuilder key={id} workspaceId={id} pipelines={state.pipelines} onClose={() => setPanel(null)} />}
-    </AnimatePresence>
-    <AnimatePresence>{toast && <motion.div className={`sf-toast ${toast.kind === "error" ? "sf-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}>
+    <RulesEditor key={`rules-${id}`} workspaceId={id} rules={state.rules} open={panel === "rules"} onClose={() => setPanel(null)} />
+    <PipelineBuilder key={`pipes-${id}`} workspaceId={id} pipelines={state.pipelines} open={panel === "pipelines"} onClose={() => setPanel(null)} />
+    <AnimatePresence>{toast && <motion.div key="toast" className={`sf-toast ${toast.kind === "error" ? "sf-toast-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }} transition={{ type: "spring", stiffness: 460, damping: 30 }}>
       {toast.kind === "error" ? <CircleAlert size={16} /> : <Check size={16} />} {toast.text}
     </motion.div>}</AnimatePresence>
   </div>;

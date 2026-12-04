@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { consecutive, isLiveAnnouncement, routeReplies } from "./feed";
+import { consecutive, freshIds, isLiveAnnouncement, isOwnEvent, routeReplies, trimBlankEdges } from "./feed";
 import type { FeedEvent } from "./types";
 
 function message(id: string, author: string, ts: number, mentions: string[] = [], taskId: string | null = null): FeedEvent {
@@ -18,4 +18,16 @@ it("links actual share announcements but not discussion about sharing", () => {
   expect(isLiveAnnouncement("🔴 PC is sharing its screen live")).toBe(true);
   expect(isLiveAnnouncement("Mac stopped sharing its screen")).toBe(true);
   expect(isLiveAnnouncement("Has anyone stopped sharing?" )).toBe(false);
+});
+it("recognises own messages, trims blank edges and limits fresh animation to small batches", () => {
+  const mine = message("m", "user@PC", 1);
+  expect(isOwnEvent(mine, ["hermes"], "one")).toBe(true);
+  expect(isOwnEvent({ ...mine, author: "@hermes@PC" }, ["hermes"], "one")).toBe(false);
+  expect(isOwnEvent({ ...mine, device_id: "x" }, [], "one")).toBe(false);
+  expect(trimBlankEdges("\n\n  keep\n  indent\n\n")).toBe("  keep\n  indent");
+  const a = message("a", "x", 1), b = message("b", "x", 2);
+  expect(freshIds(null, [a, b]).size).toBe(0);
+  expect(freshIds(new Set(), [a, b]).size).toBe(0);
+  expect([...freshIds(new Set(["a"]), [a, b])]).toEqual(["b"]);
+  expect(freshIds(new Set(["a"]), [a, ...Array.from({ length: 6 }, (_, i) => message(`n${i}`, "x", 3 + i))]).size).toBe(0);
 });
