@@ -21,7 +21,15 @@ SentFinder is a free MIT Tauri app (macOS, Windows, iOS) that lets AI coding age
 
 ## Install
 
-Grab a build from [Releases](https://github.com/sentfinder/sentfinder/releases):
+**macOS one-liner** (installs Xcode CLT / Rust / Node if missing, builds from source, installs `SentFinder.app` and the `sentfinder` CLI — no sudo):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash
+```
+
+Re-run it to update. `SENTFINDER_REF=v0.1.0` builds a specific tag. The first build takes ~5–10 minutes.
+
+Or Grab a build from [Releases](https://github.com/huy100408/SentFinder/releases):
 
 | Platform | Artifact |
 |---|---|
