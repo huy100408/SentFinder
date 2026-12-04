@@ -13,6 +13,12 @@ main() {
     fi
     rm -f "$plist"
   done
+  # Launch-at-login item written by the app (tauri-plugin-autostart) or by the installer.
+  for label in SentFinder ai.sentfinder.app; do
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label" || true; fi
+    rm -f "$agents/$label.plist"
+  done
+  pkill -x sentfinder-app 2>/dev/null || true
   for app in /Applications/SentFinder.app "$HOME/Applications/SentFinder.app"; do
     [[ -d $app ]] || continue
     if [[ -w ${app%/*} && -w $app ]]; then

@@ -246,6 +246,8 @@ async fn main() -> Result<()> {
                     catch_up,
                     notify: !no_notify,
                     once,
+                    owner: sentfinder_core::locks::LockOwner::Cli,
+                    path: None,
                 },
             )
             .await
@@ -315,8 +317,19 @@ fn init(dir: &Path, name: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Only one process may sync a workspace folder (the same device key backs both): take
+/// `.sentfinder/local/serve.lock`, or explain who already has it.
+fn take_serve_lock(dir: &Path) -> Result<sentfinder_core::locks::LockGuard> {
+    use sentfinder_core::locks::{LockHeld, LockOwner, serve_lock_path, try_acquire};
+    try_acquire(&serve_lock_path(dir), LockOwner::Cli).map_err(|e| match e.downcast_ref::<LockHeld>() {
+        Some(held) => anyhow::anyhow!("{held}. Stop it first (quit the app or Ctrl-C that `sentfinder serve`); two syncs of one folder would fight over the same device identity."),
+        None => e,
+    })
+}
+
 async fn serve(dir: &Path, net: NetArgs) -> Result<()> {
     let store = Arc::new(Store::open(dir)?);
+    let _lock = take_serve_lock(dir)?;
     let me = device_id(dir)?;
     let ws = store.workspace()?;
     let node = if ws.host_device_id == me || Node::saved_ticket(dir).is_none() {
@@ -338,6 +351,7 @@ async fn serve(dir: &Path, net: NetArgs) -> Result<()> {
 async fn join(code: &str, dir: &Path, net: NetArgs) -> Result<()> {
     let ticket = resolve_code(code).await?;
     std::fs::create_dir_all(dir)?;
+    let _lock = take_serve_lock(dir)?;
     if ticket.workspace_name.is_empty() {
         println!("Joining workspace via host {} …", short(&ticket.endpoint_id));
     } else {

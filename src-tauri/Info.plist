@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Merged into the app's Info.plist by the Tauri bundler. -->
+  <!-- Liquid Glass icon on macOS 26+: names the AppIcon.icon asset compiled into Resources/Assets.car
+       by scripts/build-macos-icon.sh. Without Assets.car the system falls back to CFBundleIconFile (icon.icns). -->
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>SentFinder shares your screen with your other devices when you start Live share.</string>
+</dict>
+</plist>

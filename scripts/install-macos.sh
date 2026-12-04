@@ -94,7 +94,11 @@ build_source() {
     git clone --quiet --branch "$ref" "$repo" "$src"
   fi
   say 'Building the app and CLI; the first build can take several minutes.'
-  (cd "$src" && npm ci --no-audit --no-fund && npm run tauri -- build --bundles app &&
+  local icon_config=''
+  # Native macOS 26 (Liquid Glass) icon when Xcode 26 actool is available; otherwise the icns fallback is used.
+  icon_config=$(cd "$src" && bash scripts/build-macos-icon.sh 2>/dev/null | sed -n 's/^SF_ICON_CONFIG=//p' | tail -n 1) || icon_config=''
+  (cd "$src" && npm ci --no-audit --no-fund &&
+    npm run tauri -- build --bundles app ${icon_config:+--config "$icon_config"} &&
     cargo build --locked --release -p sentfinder-cli)
   install_app "$src/target/release/bundle/macos/SentFinder.app"
   install -m 0755 "$src/target/release/sentfinder" "$cli"
@@ -125,41 +129,73 @@ join_workspace() (
 
 xml_escape() { printf '%s' "$1" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-launch_job() {
-  local label="ai.sentfinder.$1" agents="$HOME/Library/LaunchAgents" logs="$HOME/Library/Logs/SentFinder"
-  local domain plist arg
+# The app runs sync and autopilots itself, so the only login item we offer is the app.
+# The file name matches the one tauri-plugin-autostart writes, so the in-app toggle and this stay in sync.
+login_plist() { printf '%s' "$HOME/Library/LaunchAgents/SentFinder.plist"; }
+
+install_app_login() {
+  local plist domain arg
+  plist=$(login_plist)
   domain="gui/$(id -u)"
-  shift
-  plist="$agents/$label.plist"
-  mkdir -p "$agents" "$logs"
+  mkdir -p "$HOME/Library/LaunchAgents"
   {
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>'
-    printf '<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>\n' "$label"
-    for arg in "$cli" "$@"; do printf '<string>%s</string>\n' "$(xml_escape "$arg")"; done
-    printf '</array>\n<key>WorkingDirectory</key><string>%s</string>\n' "$(xml_escape "$workspace")"
-    printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>%s</string></dict>\n' "$(xml_escape "$PATH")"
-    printf '%s\n' '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>'
-    printf '<key>StandardOutPath</key><string>%s</string>\n' "$(xml_escape "$logs/$label.log")"
-    printf '<key>StandardErrorPath</key><string>%s</string>\n</dict></plist>\n' "$(xml_escape "$logs/$label.err.log")"
-  } > "$scratch/$label.plist"
-  plutil -lint "$scratch/$label.plist" >/dev/null || die "Invalid LaunchAgent: $label"
-  if cmp -s "$scratch/$label.plist" "$plist" && launchctl print "$domain/$label" >/dev/null 2>&1; then
-    ok "$label already configured"
-    return
-  fi
-  if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label"; fi
-  install -m 0644 "$scratch/$label.plist" "$plist"
-  if launchctl bootstrap "$domain" "$plist"; then
-    ok "Started $label for this login and future logins"
+    printf '<key>Label</key><string>SentFinder</string>\n<key>ProgramArguments</key><array>\n'
+    for arg in /usr/bin/open -g -a "$app_dir/SentFinder.app" --args --background; do
+      printf '<string>%s</string>\n' "$(xml_escape "$arg")"
+    done
+    printf '%s\n' '</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/></dict></plist>'
+  } > "$scratch/SentFinder.plist"
+  plutil -lint "$scratch/SentFinder.plist" >/dev/null || die 'Invalid LaunchAgent: SentFinder'
+  # Not bootstrapped now: launchd loads it at the next login, so the app is not started twice today.
+  if launchctl print "$domain/SentFinder" >/dev/null 2>&1; then launchctl bootout "$domain/SentFinder" || true; fi
+  install -m 0644 "$scratch/SentFinder.plist" "$plist"
+  ok 'SentFinder will open in the background at login (turn it off in SentFinder settings).'
+}
+
+# CLI login jobs from earlier installers: ai.sentfinder.serve and ai.sentfinder.autopilot-*.
+legacy_job_files() {
+  local f
+  for f in "$HOME"/Library/LaunchAgents/ai.sentfinder.*.plist; do
+    if [[ -f $f ]]; then printf '%s\n' "$f"; fi
+  done
+  return 0
+}
+
+# Best effort: the --agent handle a legacy autopilot job was started with.
+legacy_job_agent() {
+  /usr/libexec/PlistBuddy -c 'Print :ProgramArguments' "$1" 2>/dev/null |
+    awk '/^ *--agent$/ { getline; gsub(/^ +/, ""); print; exit }' || true
+}
+
+migrate_legacy_jobs() {
+  local f label agent domain
+  local -a files=()
+  while IFS= read -r f; do files+=("$f"); done < <(legacy_job_files)
+  if ((${#files[@]} == 0)); then return 0; fi
+  say 'Found CLI login jobs from an older SentFinder setup:'
+  for f in "${files[@]}"; do
+    label=$(basename "$f" .plist)
+    agent=$(legacy_job_agent "$f")
+    printf '  %s%s\n' "$label" "${agent:+ (agent @$agent)}"
+  done
+  printf '%s\n' 'SentFinder.app now syncs every workspace and runs autopilots itself; keeping both would start them twice.'
+  if ask_yes 'Remove these CLI login jobs? (turn autopilots back on in the app, which detects hermes/claude/codex)'; then
+    domain="gui/$(id -u)"
+    for f in "${files[@]}"; do
+      label=$(basename "$f" .plist)
+      if launchctl print "$domain/$label" >/dev/null 2>&1; then launchctl bootout "$domain/$label" || true; fi
+      rm -f "$f"
+      ok "Removed $label"
+    done
   else
-    warn "$plist is installed but could not start now; check launchctl from a logged-in desktop session."
+    warn 'Kept the CLI login jobs. Stop them before enabling the same workspace or autopilot inside the app.'
   fi
 }
 
 wizard() {
   local workspace code agent handle bin answer
-  local -a agent_args
-  say 'Optional setup: connect a workspace and configure background jobs.'
+  say 'Optional setup: connect a workspace and set up MCP for your agents.'
   printf 'Workspace folder (absolute path or ~/..., Enter to skip): ' >&3
   IFS= read -r workspace <&3 || return 0
   [[ -n $workspace ]] || return 0
@@ -184,10 +220,7 @@ wizard() {
     warn 'No workspace here yet. Create or join one in the app, then rerun the wizard.'
     return 0
   fi
-  if [[ $skip_services == 0 ]] && ask_yes 'Run workspace sync at login? Do not enable if the app already syncs this folder'; then
-    launch_job serve serve "$workspace"
-  fi
-  if [[ $skip_services == 1 && $skip_mcp == 1 ]]; then return 0; fi
+  if [[ $skip_mcp == 1 ]]; then return 0; fi
   for agent in hermes claude codex; do
     bin=$(type -P "$agent") || continue
     say "Found $agent at $bin"
@@ -197,11 +230,6 @@ wizard() {
     handle=${answer:-$agent}
     handle=${handle#@}
     if [[ ! $handle =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then warn 'Invalid agent handle; skipped.'; continue; fi
-    case "$agent" in
-      hermes) agent_args=(chat -Q -q) ;;
-      claude) agent_args=(--allowedTools mcp__sentfinder -p) ;;
-      codex) agent_args=(exec) ;;
-    esac
     if [[ $skip_mcp == 0 ]]; then
       say "To connect $agent to this workspace, run this command (existing config is left untouched):"
       case "$agent" in
@@ -210,8 +238,8 @@ wizard() {
         codex) printf 'codex mcp add sentfinder -- %q mcp %q --agent %q\n' "$cli" "$workspace" "$handle" ;;
       esac
     fi
-    if [[ $skip_services == 0 ]] && ask_yes "Start $agent automatically when @$handle gets new inbox items"; then
-      launch_job "autopilot-$agent" autopilot "$workspace" --agent "$handle" -- "$bin" "${agent_args[@]}"
+    if [[ $skip_services == 0 ]]; then
+      say "Autopilot for $agent is managed in SentFinder: open the app and turn on @$handle in the sidebar."
     fi
   done
 }
@@ -295,7 +323,18 @@ main() {
       export PATH="$bin_dir:$PATH" ;;
   esac
   if [[ $no_wizard == 0 && ! ( $skip_join == 1 && $skip_services == 1 && $skip_mcp == 1 ) ]]; then
-    if { exec 3<>/dev/tty; } 2>/dev/null; then wizard; else warn 'No terminal; skipping optional setup.'; fi
+    if { exec 3<>/dev/tty; } 2>/dev/null; then
+      if [[ $skip_services == 0 ]]; then
+        if ask_yes 'Open SentFinder at login (runs sync and autopilots in the background)?'; then install_app_login; fi
+        migrate_legacy_jobs
+      fi
+      wizard
+    else
+      warn 'No terminal; skipping optional setup.'
+    fi
+  fi
+  if [[ $no_wizard == 1 || $skip_services == 1 ]] && [[ -n $(legacy_job_files) ]]; then
+    warn 'Old CLI login jobs (ai.sentfinder.*) are still installed. Rerun this installer without --no-wizard/--skip-services to migrate them to the app.'
   fi
   say "Open SentFinder from $app_dir to get started."
 }

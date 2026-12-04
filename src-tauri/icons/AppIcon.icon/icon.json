@@ -1,0 +1,42 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.98824,0.99608,1.00000,1.00000",
+      "srgb:0.58824,0.80392,0.98039,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "groups": [
+    {
+      "name": "Lil Finder",
+      "layers": [
+        {
+          "name": "Lil Finder",
+          "image-name": "mascot.png"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular": true,
+      "lighting": "individual"
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

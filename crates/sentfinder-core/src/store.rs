@@ -1301,4 +1301,51 @@ impl Store {
     pub fn is_synced_path(&self, rel: &str) -> bool {
         is_synced_path(rel)
     }
+
+    /// Write (create or replace) an agent's synced activity record. Output is scrubbed and
+    /// size-limited; identical content is not rewritten (so file watchers stay quiet).
+    pub fn write_activity(&self, activity: &crate::activity::AgentActivity) -> Result<()> {
+        let a = activity.clone().sanitized();
+        let rel = format!("activity/{}", crate::activity::activity_file(&a.agent));
+        let _g = self.lock();
+        self.write_json(&rel, &a)
+    }
+
+    pub fn read_activity(&self, agent: &str) -> Result<Option<crate::activity::AgentActivity>> {
+        let rel = format!("activity/{}", crate::activity::activity_file(agent));
+        let _g = self.lock();
+        match fs::read(self.sf().join(&rel)) {
+            Ok(b) => Ok(serde_json::from_slice(&b).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Every agent's activity record (this device's and synced peers'), sorted by agent.
+    /// Unreadable files are skipped.
+    pub fn list_activity(&self) -> Result<Vec<crate::activity::AgentActivity>> {
+        let _g = self.lock();
+        let dir = self.sf().join("activity");
+        let mut out = Vec::new();
+        let rd = match fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(e.into()),
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("json") {
+                continue;
+            }
+            if let Some(a) = fs::read(&p)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<crate::activity::AgentActivity>(&b).ok())
+                .filter(|a| !a.agent.is_empty())
+            {
+                out.push(a);
+            }
+        }
+        out.sort_by(|a, b| a.agent.cmp(&b.agent));
+        Ok(out)
+    }
 }

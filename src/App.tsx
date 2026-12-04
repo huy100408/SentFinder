@@ -9,6 +9,10 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import { Sidebar } from "./components/Sidebar";
 import { Header, type Panel } from "./components/Header";
 import { LilFinderDock } from "./components/LilFinderBuddy";
+import { StartupScreen } from "./components/StartupScreen";
+import { ActivityPanel, ActivityStrip } from "./components/ActivityPanel";
+import { AutopilotSettings } from "./components/AutopilotSettings";
+import { isActive, normalizeHandle, presetFor, useActivity, useAutopilots } from "./lib/services";
 import { Composer } from "./components/Composer";
 
 import { RulesEditor } from "./components/RulesEditor";
@@ -49,6 +53,11 @@ function MainApp() {
   const [highlight, setHighlight] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [booted, setBooted] = useState(false);
+  const [autopilotOpen, setAutopilotOpen] = useState<{ prefill: string | null } | null>(null);
+  const workspaceId = state?.summary.id ?? "";
+  const activity = useActivity(workspaceId);
+  const pilots = useAutopilots(workspaceId);
   const active = useRef<string | null>(null);
   const request = useRef(0);
   const refreshRequest = useRef(0);
@@ -152,6 +161,22 @@ function MainApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [workspaces, switchTo]);
 
+  const toggleAutopilot = async (handle: string, enabled: boolean) => {
+    const wid = active.current;
+    if (!wid) return;
+    const key = normalizeHandle(handle);
+    const existing = pilots.autopilots.find((a) => normalizeHandle(a.agent) === key);
+    const cli = presetFor(handle, pilots.clis);
+    const command = existing?.command ?? (cli?.found ? cli.preset : null);
+    if (!command) { setAutopilotOpen({ prefill: handle }); notify(`Pick a command for @${key} to turn autopilot on.`); return; }
+    try {
+      await api.setAutopilot(wid, existing?.agent ?? key, command, enabled);
+      await pilots.refresh();
+      notify(`@${key} autopilot ${enabled ? "on" : "off"}.`);
+    } catch { notify("Could not change autopilot.", "error"); }
+  };
+
+  if (!booted) return <StartupScreen onDone={() => setBooted(true)} />;
   if (!state) return <WelcomeScreen onOpened={added} loading={loading} error={error} />;
   const id = state.summary.id;
   const events = byWorkspace[id] ?? [];
@@ -160,9 +185,10 @@ function MainApp() {
   const toggle = (p: Panel) => setPanel((current) => current === p ? null : p);
 
   return <div className="sf-shell">
-    <Sidebar state={state} workspaces={workspaces} unread={unread} onSwitch={switchTo} onAdded={added} />
+    <Sidebar state={state} workspaces={workspaces} unread={unread} onSwitch={switchTo} onAdded={added}
+      activity={activity} autopilots={pilots.autopilots} onToggleAutopilot={toggleAutopilot} onOpenAutopilot={() => setAutopilotOpen({ prefill: null })} onOpenActivity={() => setPanel("activity")} />
     <main className="sf-main">
-      <Header state={state} theme={theme} setTheme={setTheme} panel={panel} onPanel={toggle} onSecurity={setWorkspace} onError={notify} thinking={thinking} />
+      <Header state={state} theme={theme} setTheme={setTheme} panel={panel} onPanel={toggle} onSecurity={setWorkspace} onError={notify} thinking={thinking} activeAgents={activity.filter(isActive).length} />
       <div className="sf-main-content">
         <div className="sf-channel">
           <div className="sf-ambient" aria-hidden><i /><i /><i /></div>
@@ -173,6 +199,7 @@ function MainApp() {
             <Feed key={`feed-${id}`} events={events} state={state} highlightId={highlight} onOpenLive={() => setPanel("live")} onError={(msg) => notify(msg, "error")} />
           </Suspense>
           <div className="sf-composer-dock">
+            <ActivityStrip activity={activity} onOpen={() => setPanel("activity")} />
             <Composer key={id} workspaceId={id} agents={state.workspace.agents.map((a) => a.handle)} agentDetails={state.workspace.agents} devices={devices}
               quickRouting={state.workspace.security.quick_routing} onSecurity={setWorkspace} onSent={(e) => { mergeEvents(id, [e]); if (active.current === id) setHighlight(null); }} />
           </div>
@@ -181,10 +208,12 @@ function MainApp() {
         </div>
         <Suspense fallback={null}><AnimatePresence initial={false} mode="wait">
           {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
+          {panel === "activity" && <ActivityPanel key={`activity-${id}`} activity={activity} onClose={() => setPanel(null)} onOpenEvent={(eid) => setHighlight(eid)} />}
           {panel === "live" && <LiveScreens key={`live-${id}`} workspaceId={id} deviceId={state.this_device_id} onClose={() => setPanel(null)} notify={notify} />}
         </AnimatePresence></Suspense>
       </div>
     </main>
+    <AutopilotSettings key={`autopilot-${id}`} open={!!autopilotOpen} onClose={() => setAutopilotOpen(null)} workspaceId={id} autopilots={pilots.autopilots} clis={pilots.clis} refresh={pilots.refresh} prefillAgent={autopilotOpen?.prefill} notify={notify} />
     <RulesEditor key={`rules-${id}`} workspaceId={id} rules={state.rules} open={panel === "rules"} onClose={() => setPanel(null)} />
     <PipelineBuilder key={`pipes-${id}`} workspaceId={id} pipelines={state.pipelines} open={panel === "pipelines"} onClose={() => setPanel(null)} />
     <AnimatePresence>{toast && <motion.div key="toast" className={`sf-toast ${toast.kind === "error" ? "sf-toast-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }} transition={{ type: "spring", stiffness: 460, damping: 30 }}>

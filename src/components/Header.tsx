@@ -1,29 +1,32 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { GitBranch, ListChecks, Moon, Radio, Sun } from "lucide-react";
+import { Activity, GitBranch, ListChecks, Moon, Radio, Sun } from "lucide-react";
 import * as api from "../lib/api";
 import { THEME_LABEL, toggleTheme, type ThemeName } from "../lib/theme";
 import type { WorkspaceFile, WorkspaceState } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 
-export type Panel = "rules" | "pipelines" | "finder" | "live" | null;
+export type Panel = "rules" | "pipelines" | "finder" | "live" | "activity" | null;
 
 /** Shared across all panel pills so the active highlight glides between them. */
-function PanelPill({ active, label, icon, onClick, keys, title, className = "" }: {
-  active: boolean; label: string; icon: ReactNode; onClick: () => void; keys?: string; title?: string; className?: string;
+function PanelPill({ active, label, icon, onClick, keys, title, className = "", badge }: {
+  active: boolean; label: string; icon: ReactNode; onClick: () => void; keys?: string; title?: string; className?: string; badge?: number;
 }) {
   return (
     <button type="button" className={`sf-pill ${className}`} aria-pressed={active} aria-label={label} aria-keyshortcuts={keys} title={title ?? label} onClick={onClick}>
       {active && <motion.span layoutId="sf-pill-highlight" className="sf-pill-highlight" transition={{ type: "spring", stiffness: 520, damping: 38 }} />}
       <span className="sf-pill-icon" aria-hidden>{icon}</span>
       <span className="sf-pill-label">{label}</span>
+      {!!badge && <span className="ac-pill-badge" data-testid="activity-badge" aria-label={`${badge} working`}>{badge}</span>}
     </button>
   );
 }
 
-export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onError, thinking }: {
+export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onError, thinking, activeAgents = 0 }: {
   state: WorkspaceState; theme: ThemeName; setTheme: (t: ThemeName) => void; panel: Panel; onPanel: (p: Panel) => void;
   onSecurity: (w: WorkspaceFile) => void; onError: (message: string, kind: "error") => void; thinking: boolean;
+  /** Agents currently waking/working (any device); shown as a pulsing badge on the Activity pill. */
+  activeAgents?: number;
 }) {
   const gate = state.workspace.security.safety_gate;
   const [saving, setSaving] = useState(false);
@@ -41,6 +44,7 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
             finally { setSaving(false); }
           }} />
         </label>
+        <PanelPill active={panel === "activity"} label="Activity" icon={<Activity size={15} />} onClick={() => onPanel("activity")} title="Agent activity" badge={activeAgents} className={activeAgents ? "ac-pill-live" : ""} />
         <PanelPill active={panel === "live"} label="Live" icon={<Radio size={15} />} onClick={() => onPanel("live")} title="Live screens" />
         <PanelPill active={panel === "finder"} label="Lil Finder" className="sf-pill-finder" keys="Control+K Meta+K" title="Lil Finder (Ctrl/⌘ K)" onClick={() => onPanel("finder")}
           icon={<LilFinderMascot size={22} float={false} mood={thinking ? "working" : "idle"} />} />

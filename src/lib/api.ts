@@ -1,4 +1,5 @@
 import type {
+  ActivityEventPayload, AgentActivity, AgentCli, AutopilotStatus, Permission, PermissionId, StartupStatus, TakeOverTarget,
   ApprovalRequest, Assignment, ChatMessage, LilFinderReply, LilFinderSummary, LiveScreen, LlmSettings, Task,
   ClipboardPayload,
   FeedEvent,
@@ -244,4 +245,75 @@ export function stopLiveShare(workspaceId: string): Promise<void> {
 export async function listenLive(cb: (payload: { workspace_id: string }) => void): Promise<Unlisten> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<{ workspace_id: string }>("sf://live", (e) => cb(e.payload));
+}
+
+// ───────── Services (activity, autopilot, startup, permissions, autostart) ─────────
+// Outside Tauri (plain browser / dev server) every wrapper degrades to an empty-but-valid answer
+// so the UI renders without a backend.
+
+const READY: StartupStatus = { phase: "ready", checks: [] };
+
+export async function startupStatus(): Promise<StartupStatus> {
+  return isTauri() ? invoke("startup_status") : READY;
+}
+export async function runStartup(): Promise<StartupStatus> {
+  if (!isTauri()) return READY;
+  const result = await invoke<StartupStatus | null | undefined>("run_startup");
+  return result && typeof result === "object" && "phase" in result ? result : invoke("startup_status");
+}
+export async function getPermissions(): Promise<Permission[]> {
+  return isTauri() ? invoke("get_permissions") : [];
+}
+export async function requestPermission(id: PermissionId): Promise<void> {
+  if (isTauri()) await invoke("request_permission", { id });
+}
+export async function openPermissionSettings(id: PermissionId): Promise<void> {
+  if (isTauri()) await invoke("open_permission_settings", { id });
+}
+export async function getAutostart(): Promise<boolean> {
+  return isTauri() ? invoke("get_autostart") : false;
+}
+export async function setAutostart(enabled: boolean): Promise<void> {
+  if (isTauri()) await invoke("set_autostart", { enabled });
+}
+export async function listActivity(workspaceId: string): Promise<AgentActivity[]> {
+  return isTauri() ? invoke("list_activity", { workspaceId }) : [];
+}
+export async function detectAgentClis(): Promise<AgentCli[]> {
+  return isTauri() ? invoke("detect_agent_clis") : [];
+}
+export async function listAutopilots(workspaceId: string): Promise<AutopilotStatus[]> {
+  return isTauri() ? invoke("list_autopilots", { workspaceId }) : [];
+}
+export async function setAutopilot(
+  workspaceId: string,
+  agent: string,
+  command: string[],
+  enabled: boolean,
+): Promise<AutopilotStatus> {
+  return invoke("set_autopilot", { workspaceId, agent, command, enabled });
+}
+export async function removeAutopilot(workspaceId: string, agent: string): Promise<void> {
+  return invoke("remove_autopilot", { workspaceId, agent });
+}
+export async function takeOver(workspaceId: string, what: TakeOverTarget, agent?: string): Promise<void> {
+  return invoke("take_over", { workspaceId, what, agent });
+}
+
+const NOOP: Unlisten = () => {};
+
+export async function listenActivity(cb: (payload: ActivityEventPayload) => void): Promise<Unlisten> {
+  if (!isTauri()) return NOOP;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("sf://activity", (e) => cb(e.payload as ActivityEventPayload));
+}
+export async function listenServices(cb: () => void): Promise<Unlisten> {
+  if (!isTauri()) return NOOP;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("sf://services", () => cb());
+}
+export async function listenStartup(cb: (status: StartupStatus) => void): Promise<Unlisten> {
+  if (!isTauri()) return NOOP;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("sf://startup", (e) => cb(e.payload as StartupStatus));
 }

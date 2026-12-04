@@ -17,6 +17,14 @@
             }
         }
     }
+    # Launch-at-login entry written by the app (tauri-plugin-autostart) or by the installer.
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    foreach ($name in @('SentFinder', 'sentfinder-app')) {
+        if (Get-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue) {
+            Remove-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue
+        }
+    }
+    Get-Process -Name 'sentfinder-app' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         $result = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
         if ($result.ExitCode -ne 0) { throw "Desktop uninstaller exited with code $($result.ExitCode). Close the app and retry." }

@@ -30,12 +30,18 @@ jobs:
       - uses: swatinem/rust-cache@v2
       - run: npm ci
 
+      - name: Compile Liquid Glass app icon (macOS 26)
+        if: runner.os == 'macOS'
+        shell: bash
+        # Exports SF_ICON_CONFIG when Xcode 26 actool is available; otherwise the build uses icon.icns only.
+        run: bash scripts/build-macos-icon.sh
+
       - name: Build macOS DMG and CLI binaries
         if: runner.os == 'macOS'
         shell: bash
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          npm run tauri -- build --target universal-apple-darwin --bundles dmg
+          npm run tauri -- build --target universal-apple-darwin --bundles dmg ${SF_ICON_CONFIG:+--config "$SF_ICON_CONFIG"}
           mkdir -p release-assets
           dmgs=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
           test "${#dmgs[@]}" -eq 1

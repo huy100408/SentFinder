@@ -105,6 +105,18 @@ param(
     }
     if (-not (Test-BinInPath $env:Path)) { $env:Path = "$bin;$env:Path" }
     Write-Host "Installed SentFinder and $cli" -ForegroundColor Green
+
+    # CLI login tasks from earlier installers (SentFinder-<SID>-serve, -autopilot-<agent>).
+    function Get-LegacyTasks {
+        if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return @() }
+        return @(Get-ScheduledTask -TaskPath '\' -TaskName "$taskPrefix*" -ErrorAction SilentlyContinue)
+    }
+
+    if ($NoWizard -or $SkipServices -or ($SkipJoin -and $SkipMcp)) {
+        if (Get-LegacyTasks) {
+            Write-Warning 'Old SentFinder CLI login tasks are still installed. Rerun this installer without -NoWizard/-SkipServices to migrate them to the app.'
+        }
+    }
     if ($NoWizard -or ($SkipJoin -and $SkipServices -and $SkipMcp)) { return }
 
     function Ask-Yes([string]$question) {
@@ -141,26 +153,40 @@ param(
 
     function Quote-Literal([string]$value) { return "'" + $value.Replace("'", "''") + "'" }
 
-    function Set-LoginTask([string]$suffix, [string[]]$cliArgs) {
-        $taskName = $taskPrefix + $suffix
-        $path = Quote-Literal $env:Path
-        $quotedArgs = ($cliArgs | ForEach-Object { Quote-Literal $_ }) -join ', '
-        $command = '$env:Path = ' + $path + '; $sfArgs = @(' + $quotedArgs + '); & ' +
-            (Quote-Literal $cli) + ' @sfArgs; exit $LASTEXITCODE'
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $workspace `
-            -Argument "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-        $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-        $settings = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-        [void](Register-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $action -Trigger $trigger `
-            -Principal $principal -Settings $settings -Force -Description "SentFinder $suffix for $workspace")
-        Write-Host "Configured $taskName for your next sign-in." -ForegroundColor Green
+    # The app runs sync and autopilots itself; the only login item we offer is the app (--background).
+    # Same HKCU Run value name tauri-plugin-autostart uses, so the in-app toggle stays in sync.
+    function Set-AppLogin {
+        $exe = @('sentfinder-app.exe', 'SentFinder.exe') | ForEach-Object { Join-Path $root $_ } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $exe) { Write-Warning "Could not find the SentFinder app in $root; open it once and enable launch at login in its settings."; return }
+        $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        Set-ItemProperty -Path $runKey -Name 'SentFinder' -Value ('"' + $exe + '" --background')
+        Write-Host 'SentFinder will open in the background when you sign in (turn it off in SentFinder settings).' -ForegroundColor Green
     }
 
-    Write-Host 'Optional setup: connect a workspace and configure background jobs.' -ForegroundColor Cyan
+    function Remove-LegacyTasks {
+        $tasks = @(Get-LegacyTasks)
+        if ($tasks.Count -eq 0) { return }
+        Write-Host 'Found CLI login tasks from an older SentFinder setup:' -ForegroundColor Cyan
+        foreach ($task in $tasks) { Write-Host "  $($task.TaskName)" }
+        Write-Host 'SentFinder now syncs every workspace and runs autopilots itself; keeping both would start them twice.'
+        if (-not (Ask-Yes 'Remove these CLI login tasks? (turn autopilots back on in the app, which detects hermes/claude/codex)')) {
+            Write-Warning 'Kept the CLI login tasks. Stop them before enabling the same workspace or autopilot inside the app.'
+            return
+        }
+        foreach ($task in $tasks) {
+            Stop-ScheduledTask -InputObject $task -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -InputObject $task -Confirm:$false
+            Write-Host "Removed $($task.TaskName)" -ForegroundColor Green
+        }
+    }
+
+    if (-not $SkipServices) {
+        if (Ask-Yes 'Open SentFinder at login (runs sync and autopilots in the background)?') { Set-AppLogin }
+        Remove-LegacyTasks
+    }
+
+    Write-Host 'Optional setup: connect a workspace and set up MCP for your agents.' -ForegroundColor Cyan
     try { $workspace = Read-Host 'Workspace folder (absolute path; Enter to skip)' } catch { return }
     if (-not $workspace) { return }
     if ($workspace -notmatch '^(?:[a-z]:[\\/]|\\\\)') { Write-Warning 'Use an absolute Windows path.'; return }
@@ -183,10 +209,7 @@ param(
         Write-Warning 'No workspace here yet. Create or join one in the app, then rerun the wizard.'
         return
     }
-    if (-not $SkipServices -and (Ask-Yes 'Run workspace sync at login? Do not enable if the app already syncs this folder')) {
-        Set-LoginTask 'serve' @('serve', $workspace)
-    }
-    if ($SkipServices -and $SkipMcp) { return }
+    if ($SkipMcp) { return }
     foreach ($agent in @('hermes', 'claude', 'codex')) {
         $app = Get-Command $agent -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $app) { continue }
@@ -205,13 +228,8 @@ param(
                 'codex'  { Write-Host "codex mcp add sentfinder '--' $mcp" }
             }
         }
-        if (-not $SkipServices -and (Ask-Yes "Start $agent automatically when @$handle gets new inbox items")) {
-            $agentArgs = switch ($agent) {
-                'hermes' { 'chat', '-Q', '-q' }
-                'claude' { '--allowedTools', 'mcp__sentfinder', '-p' }
-                'codex'  { 'exec' }
-            }
-            Set-LoginTask "autopilot-$agent" (@('autopilot', $workspace, '--agent', $handle, '--', $app.Source) + $agentArgs)
+        if (-not $SkipServices) {
+            Write-Host "Autopilot for $agent is managed in SentFinder: open the app and turn on @$handle in the sidebar."
         }
     }
 }

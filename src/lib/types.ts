@@ -275,3 +275,90 @@ export interface LiveScreen {
   device_id: string; device_name: string; agent: string | null; started_ms: number; updated_ms: number;
   active: boolean; width: number; height: number; seq: number; note: string | null; frame_path: string; stale: boolean;
 }
+
+// ───────── Services: activity, autopilot, startup, permissions ─────────
+
+export type ActivityState = "idle" | "waking" | "running" | "done" | "failed" | "paused";
+
+export interface AgentActivity {
+  agent: string;
+  device_id: string;
+  device_name: string;
+  platform: string;
+  state: ActivityState;
+  summary: string;
+  from: string[];
+  task_ids: string[];
+  event_ids: string[];
+  started_ms: number;
+  updated_ms: number;
+  finished_ms: number | null;
+  exit_code: number | null;
+  runs_today: number;
+  tail: string[];
+  command: string;
+}
+
+export interface ActivityEventPayload {
+  workspace_id: string;
+  activity: AgentActivity;
+}
+
+export type AgentCliId = "hermes" | "claude" | "codex";
+
+export interface AgentCli {
+  id: AgentCliId;
+  found: boolean;
+  path: string | null;
+  preset: string[];
+}
+
+export interface AutopilotStatus {
+  agent: string;
+  command: string[];
+  enabled: boolean;
+  running: boolean;
+  external_pid: number | null;
+  last_error: string | null;
+  activity: AgentActivity | null;
+}
+
+export type StartupPhase = "checking" | "starting" | "ready";
+export type CheckGroup = "system" | "workspace" | "agents" | "permissions";
+export type CheckStatus = "ok" | "running" | "starting" | "warn" | "error" | "off";
+
+export interface CheckAction {
+  kind: string;
+  label: string;
+  /** copy_mcp_command: text to copy; grant_permission: permission id. */
+  value?: string;
+  workspace_id?: string;
+  what?: "serve" | "autopilot";
+  agent?: string;
+}
+
+export interface StartupCheck {
+  id: string;
+  group: CheckGroup;
+  label: string;
+  status: CheckStatus;
+  detail: string;
+  action: CheckAction | null;
+}
+
+export interface StartupStatus {
+  phase: StartupPhase;
+  checks: StartupCheck[];
+}
+
+export type PermissionId = "screen_recording" | "accessibility" | "notifications";
+
+export interface Permission {
+  id: PermissionId;
+  label: string;
+  granted: boolean;
+  required: boolean;
+  why: string;
+}
+
+export type TakeOverTarget = "serve" | "autopilot";

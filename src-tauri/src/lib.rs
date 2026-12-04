@@ -1,11 +1,16 @@
-//! SentFinder Tauri app: thin command layer over [`runtime::Manager`].
+//! SentFinder Tauri app: thin command layer over [`runtime::Manager`] and [`services::Services`].
 
+mod permissions;
 mod runtime;
+mod services;
 
-use runtime::{ClipboardPayload, Manager, WorkspaceState, WorkspaceSummary};
+use permissions::Permission;
+use runtime::{ClipboardPayload, Manager, SyncStatus, WorkspaceState, WorkspaceSummary};
+use sentfinder_core::activity::AgentActivity;
 use sentfinder_core::lilfinder::{Assignment, ChatReply, ChatTurn, Summary};
 use sentfinder_core::llm::LlmSettings;
 use sentfinder_core::{ApprovalRequest, FeedEvent, LilFinderDigest, Pipeline, PipelineRun, Rule, Task, WorkspaceFile};
+use services::{AgentCli, AutopilotStatus, Services, StartupStatus};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager as _, State};
 
@@ -16,6 +21,7 @@ fn err(e: anyhow::Error) -> String {
 }
 
 struct App(Arc<Manager>);
+struct Svc(Arc<Services>);
 
 /// Let the webview load attachments of this workspace through the asset protocol.
 async fn allow_assets(app: &AppHandle, m: &Manager, workspace_id: &str) {
@@ -204,6 +210,190 @@ async fn stop_live_share(st: State<'_, App>, workspace_id: String) -> Res<()> {
 }
 
 #[tauri::command]
+async fn list_activity(st: State<'_, App>, workspace_id: String) -> Res<Vec<AgentActivity>> {
+    st.0.list_activity(&workspace_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn sync_status(st: State<'_, App>) -> Res<Vec<SyncStatus>> {
+    Ok(st.0.sync_status().await)
+}
+
+#[tauri::command]
+async fn detect_agent_clis(svc: State<'_, Svc>) -> Res<Vec<AgentCli>> {
+    let svc = svc.0.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.detect_agent_clis()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_autopilots(svc: State<'_, Svc>, workspace_id: String) -> Res<Vec<AutopilotStatus>> {
+    svc.0.list_autopilots(&workspace_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn set_autopilot(
+    svc: State<'_, Svc>,
+    workspace_id: String,
+    agent: String,
+    command: Vec<String>,
+    enabled: bool,
+) -> Res<AutopilotStatus> {
+    svc.0.set_autopilot(&workspace_id, &agent, command, enabled).await.map_err(err)
+}
+
+#[tauri::command]
+async fn remove_autopilot(svc: State<'_, Svc>, workspace_id: String, agent: String) -> Res<()> {
+    svc.0.remove_autopilot(&workspace_id, &agent).await.map_err(err)
+}
+
+/// Terminate the external process (`sentfinder serve` / `sentfinder autopilot`) and run it in the app.
+#[tauri::command]
+async fn take_over(svc: State<'_, Svc>, workspace_id: String, what: String, agent: Option<String>) -> Res<()> {
+    svc.0.take_over(&workspace_id, &what, agent).await.map_err(err)
+}
+
+#[tauri::command]
+async fn startup_status(svc: State<'_, Svc>) -> Res<StartupStatus> {
+    Ok(svc.0.startup_status().await)
+}
+
+/// Start everything (idempotent) and return the final status; progress arrives as `sf://startup`.
+#[tauri::command]
+async fn run_startup(svc: State<'_, Svc>) -> Res<StartupStatus> {
+    Ok(svc.0.run_startup().await)
+}
+
+#[tauri::command]
+async fn get_permissions(svc: State<'_, Svc>) -> Res<Vec<Permission>> {
+    let svc = svc.0.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.permissions()).await.map_err(|e| e.to_string())
+}
+
+/// Ask the OS for a permission (system prompt) and return the refreshed list.
+#[tauri::command]
+async fn request_permission(app: AppHandle, svc: State<'_, Svc>, id: String) -> Res<Vec<Permission>> {
+    if !permissions::is_known(&id) {
+        return Err(format!("unknown permission {id}"));
+    }
+    let svc = svc.0.clone();
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || -> Res<Vec<Permission>> {
+        if id == permissions::NOTIFICATIONS {
+            // The first notification is what makes macOS show its permission prompt.
+            use tauri_plugin_notification::NotificationExt;
+            app.notification()
+                .builder()
+                .title("SentFinder")
+                .body("Notifications are on — you'll see agent activity here.")
+                .show()
+                .map_err(|e| e.to_string())?;
+            let mut st = permissions::load_state(&data_dir);
+            st.notifications_requested = true;
+            permissions::save_state(&data_dir, &st).map_err(err)?;
+        } else {
+            permissions::request_system_permission(&id);
+        }
+        Ok(svc.permissions())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_permission_settings(id: String) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || permissions::open_settings(&id)).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Res<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Res<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    let l = app.autolaunch();
+    if enabled { l.enable() } else { l.disable() }.map_err(|e| e.to_string())?;
+    l.is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn get_autostart() -> Res<bool> {
+    Ok(false)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn set_autostart(_enabled: bool) -> Res<bool> {
+    Err("Launch at login is only available on desktop".into())
+}
+
+/// First launch of a release build turns "launch at login" on (once; the user can turn it off).
+/// Debug builds never register themselves. Returns whether autostart should be enabled now.
+#[cfg(desktop)]
+fn autostart_first_run(marker: &std::path::Path, debug_build: bool) -> bool {
+    if debug_build || marker.exists() {
+        return false;
+    }
+    if let Some(dir) = marker.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(marker, b"1").is_ok()
+}
+
+#[cfg(desktop)]
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Menu-bar / system-tray icon: click shows the window; the menu has Show and Quit.
+#[cfg(desktop)]
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let show = MenuItem::with_id(app, "show", "Show SentFinder", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit SentFinder", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("SentFinder")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+/// Stop autopilots (killing running agents), then the sync nodes. Safe to call twice.
+fn shutdown_services(app: &AppHandle) {
+    let (Some(m), Some(s)) = (app.try_state::<App>(), app.try_state::<Svc>()) else { return };
+    let (m, s) = (m.0.clone(), s.0.clone());
+    tauri::async_runtime::block_on(async move {
+        s.shutdown().await;
+        m.shutdown().await;
+    });
+}
+
+#[tauri::command]
 fn hide_quick_drop(app: AppHandle) -> Res<()> {
     if let Some(w) = app.get_webview_window("quickdrop") {
         w.hide().map_err(|e| e.to_string())?;
@@ -248,46 +438,93 @@ pub fn run() {
         )
         .try_init();
 
-    let mut builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init());
+    // Launched at login (`--background`): run everything, keep the window hidden.
+    let background = std::env::args().any(|a| a == "--background");
+
+    let mut builder = tauri::Builder::default();
+
+    // Must be the first plugin: a second launch focuses the running app instead of starting another.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--background") {
+                show_main(app);
+            }
+        }));
+    }
+
+    builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init());
 
     #[cfg(desktop)]
     {
         use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
         let quick_drop = Shortcut::new(Some(Modifiers::SUPER.union(Modifiers::SHIFT)), Code::KeyB);
         let quick_drop_ctrl = Shortcut::new(Some(Modifiers::CONTROL.union(Modifiers::SHIFT)), Code::KeyB);
-        builder = builder.plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, shortcut, event| {
-                    if event.state() == ShortcutState::Pressed
-                        && (shortcut == &quick_drop || shortcut == &quick_drop_ctrl)
-                    {
-                        open_quick_drop(app);
-                    }
-                })
-                .build(),
-        );
+        builder = builder
+            .plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |app, shortcut, event| {
+                        if event.state() == ShortcutState::Pressed
+                            && (shortcut == &quick_drop || shortcut == &quick_drop_ctrl)
+                        {
+                            open_quick_drop(app);
+                        }
+                    })
+                    .build(),
+            )
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                Some(vec!["--background"]),
+            ))
+            // Closing the main window only hides it: sync nodes and autopilots keep running.
+            // The Dock icon / Cmd+Tab (macOS Reopen) and the tray bring it back.
+            .on_window_event(|window, event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                    && window.label() == "main"
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            });
     }
 
     builder
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
             let emit: runtime::EmitFn = Arc::new(move |name, payload| {
                 let _ = handle.emit(name, payload);
             });
-            let manager = Manager::new(data_dir, true, emit);
+            let manager = Manager::new(data_dir.clone(), true, emit.clone());
+            let perm_dir = data_dir.clone();
+            let svc = Services::new(
+                manager.clone(),
+                data_dir.clone(),
+                emit,
+                services::quick_path_env(),
+                Arc::new(move || {
+                    let mut p = permissions::system_permissions();
+                    p.push(permissions::notifications_permission(permissions::load_state(&perm_dir).notifications_requested));
+                    p
+                }),
+            );
             app.manage(App(manager.clone()));
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                manager.start_all().await;
-                for s in manager.list().await {
-                    allow_assets(&handle, &manager, &s.id).await;
-                }
-            });
+            app.manage(Svc(svc.clone()));
+
             #[cfg(desktop)]
             {
+                if let Err(e) = build_tray(app.handle()) {
+                    tracing::warn!("tray icon unavailable: {e}");
+                }
+                if autostart_first_run(&data_dir.join("autostart-initialized"), cfg!(debug_assertions)) {
+                    use tauri_plugin_autostart::ManagerExt;
+                    if let Err(e) = app.autolaunch().enable() {
+                        tracing::warn!("could not enable launch at login: {e}");
+                    }
+                }
+                if background && let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
                 // Cmd+Shift+B on macOS, Ctrl+Shift+B on Windows/Linux.
                 let accel = if cfg!(target_os = "macos") { "Super+Shift+KeyB" } else { "Control+Shift+KeyB" };
@@ -295,6 +532,20 @@ pub fn run() {
                     tracing::warn!("could not register {accel}: {e}");
                 }
             }
+            #[cfg(not(desktop))]
+            let _ = background;
+
+            // Bring everything up even if the window stays hidden: nodes, autopilots, activity feed.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                manager.spawn_activity_poller();
+                svc.resolve_login_path().await;
+                manager.start_all().await;
+                for s in manager.list().await {
+                    allow_assets(&handle, &manager, &s.id).await;
+                }
+                svc.run_startup().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -327,14 +578,45 @@ pub fn run() {
             hide_quick_drop,
             list_live_screens,
             start_live_share,
-            stop_live_share
+            stop_live_share,
+            list_activity,
+            sync_status,
+            detect_agent_clis,
+            list_autopilots,
+            set_autopilot,
+            remove_autopilot,
+            take_over,
+            startup_status,
+            run_startup,
+            get_permissions,
+            request_permission,
+            open_permission_settings,
+            get_autostart,
+            set_autostart
         ])
         .build(tauri::generate_context!())
         .expect("error while building SentFinder")
-        .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                let m = app.state::<App>().0.clone();
-                tauri::async_runtime::block_on(m.shutdown());
-            }
+        .run(|app, event| match event {
+            // Dock click / Cmd+Tab with the window hidden.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => show_main(app),
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => shutdown_services(app),
+            _ => {}
         });
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_defaults_on_only_once_and_never_in_debug_builds() {
+        let d = tempfile::tempdir().unwrap();
+        let marker = d.path().join("data").join("autostart-initialized");
+        assert!(!autostart_first_run(&marker, true), "debug builds don't register");
+        assert!(!marker.exists());
+        assert!(autostart_first_run(&marker, false), "first release run enables it");
+        assert!(marker.exists());
+        assert!(!autostart_first_run(&marker, false), "later runs respect the user's choice");
+    }
 }

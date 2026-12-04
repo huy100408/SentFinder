@@ -7,7 +7,9 @@ use sentfinder_core::{
     ApprovalRequest, ConnectionMode, Device, FeedEvent, JoinTicket, LilFinderDigest, Pipeline,
     PipelineRun, Platform, Rule, Store, Task, WorkspaceFile, now_ms,
 };
+use sentfinder_core::activity::AgentActivity;
 use sentfinder_core::lilfinder::{self, Assignment, ChatReply, ChatTurn, Summary};
+use sentfinder_core::locks::{self, LockGuard, LockHeld, LockOwner};
 use sentfinder_core::llm::{self, LlmConfig, LlmSettings};
 use sentfinder_net::{Node, NodeEvent, NodeOptions, RelayChoice};
 use serde::{Deserialize, Serialize};
@@ -67,12 +69,47 @@ pub struct ClipboardPayload {
     pub text: Option<String>,
 }
 
+/// What this app's sync node for a workspace is doing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeState {
+    /// Waiting for / building the node (clients retry until the host is reachable).
+    Starting,
+    Running,
+    /// Another live process (usually `sentfinder serve`) already syncs this folder.
+    External { pid: u32, owner: LockOwner },
+    Error { message: String },
+    /// Networking is turned off (tests).
+    Disabled,
+}
+
 struct Runtime {
     entry: RegistryEntry,
     store: Arc<Store>,
     device_id: String,
     node: Option<Node>,
     join_code: String,
+    node_state: NodeState,
+    /// `serve.lock` while this app's node runs; released (file removed) on drop.
+    #[allow(dead_code)]
+    serve_lock: Option<LockGuard>,
+}
+
+/// Sync status of one workspace, for the startup screen and sidebar.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncStatus {
+    pub workspace_id: String,
+    pub name: String,
+    pub path: String,
+    /// "starting" | "running" | "external" | "error" | "offline"
+    pub state: String,
+    pub detail: String,
+    pub external_pid: Option<u32>,
+    /// "app" | "cli"
+    pub external_owner: Option<LockOwner>,
+    pub peers: usize,
+    /// "Direct" | "Relay" when at least one peer is connected.
+    pub connection: Option<String>,
+    pub is_host: bool,
 }
 
 pub struct Manager {
@@ -82,6 +119,11 @@ pub struct Manager {
     registry: std::sync::Mutex<Vec<RegistryEntry>>,
     runtimes: Mutex<HashMap<String, Runtime>>,
     live: std::sync::Mutex<HashMap<String, sentfinder_live::LiveShare>>,
+    /// Last activity record seen per (workspace id, agent), to emit `sf://activity` on change.
+    activity_seen: std::sync::Mutex<HashMap<(String, String), AgentActivity>>,
+    /// Workspaces whose activity baseline was taken.
+    activity_ws: std::sync::Mutex<std::collections::HashSet<String>>,
+    stopping: std::sync::atomic::AtomicBool,
 }
 
 /// A live screen share as the UI sees it.
@@ -135,6 +177,9 @@ impl Manager {
             registry: std::sync::Mutex::new(registry),
             runtimes: Mutex::new(HashMap::new()),
             live: std::sync::Mutex::new(HashMap::new()),
+            activity_seen: std::sync::Mutex::new(HashMap::new()),
+            activity_ws: std::sync::Mutex::new(std::collections::HashSet::new()),
+            stopping: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -274,12 +319,21 @@ impl Manager {
                 n.shutdown().await;
             }
         }
+        let serve_lock = self.take_serve_lock(&root).await?;
         let (node, store) = Node::join(&ticket, &root, self.options()).await?;
         let device_id = node.endpoint_id();
         let ws = store.workspace()?;
         let entry = RegistryEntry { id: ws.id.clone(), name: ws.name.clone(), path: root, role: Role::Client };
         self.remember(entry.clone())?;
-        let rt = Runtime { entry, store, device_id, node: Some(node.clone()), join_code: ticket.encode()? };
+        let rt = Runtime {
+            entry,
+            store,
+            device_id,
+            node: Some(node.clone()),
+            join_code: ticket.encode()?,
+            node_state: NodeState::Running,
+            serve_lock: Some(serve_lock),
+        };
         let summary = summary_of(&rt);
         self.runtimes.lock().await.insert(ws.id.clone(), rt);
         self.forward_events(ws.id.clone(), node);
@@ -297,7 +351,8 @@ impl Manager {
             Role::Client => Node::saved_ticket(&entry.path).and_then(|t| t.encode().ok()).unwrap_or_default(),
             Role::Host => String::new(),
         };
-        let rt = Runtime { entry: entry.clone(), store, device_id, node: None, join_code };
+        let node_state = if self.networking { NodeState::Starting } else { NodeState::Disabled };
+        let rt = Runtime { entry: entry.clone(), store, device_id, node: None, join_code, node_state, serve_lock: None };
         let summary = summary_of(&rt);
         self.runtimes.lock().await.insert(entry.id.clone(), rt);
         if self.networking {
@@ -307,14 +362,58 @@ impl Manager {
         Ok(summary)
     }
 
-    /// Start the P2P node; clients retry until the host is reachable.
+    /// Take `serve.lock` for this folder (off the async threads: acquiring may briefly wait).
+    async fn take_serve_lock(&self, root: &std::path::Path) -> Result<LockGuard> {
+        let path = locks::serve_lock_path(root);
+        let r = tokio::task::spawn_blocking(move || locks::try_acquire(&path, LockOwner::App)).await?;
+        r.map_err(|e| match e.downcast_ref::<LockHeld>() {
+            Some(held) => anyhow!("{held} — stop it, or use \"Take over\" in SentFinder"),
+            None => e,
+        })
+    }
+
+    async fn set_node_state(&self, id: &str, state: NodeState) {
+        let changed = match self.runtimes.lock().await.get_mut(id) {
+            Some(rt) if rt.node_state != state => {
+                rt.node_state = state;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            (self.emit)("sf://services", json!({}));
+        }
+    }
+
+    /// Start the P2P node; clients retry until the host is reachable. While another process
+    /// (e.g. `sentfinder serve`) holds `serve.lock` this only watches the lock, and starts the
+    /// node as soon as that process is gone.
     async fn connect_loop(self: Arc<Self>, entry: RegistryEntry) {
         let mut delay = Duration::from_secs(3);
         loop {
+            if self.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let store = match self.runtimes.lock().await.get(&entry.id) {
                 Some(rt) if rt.node.is_none() => rt.store.clone(),
                 _ => return, // already connected or workspace closed
             };
+            let path = locks::serve_lock_path(&entry.path);
+            let acquired = tokio::task::spawn_blocking(move || locks::try_acquire(&path, LockOwner::App)).await;
+            let guard = match acquired {
+                Ok(Ok(g)) => g,
+                Ok(Err(e)) => {
+                    let state = match e.downcast_ref::<LockHeld>() {
+                        Some(h) => NodeState::External { pid: h.info.pid, owner: h.info.owner },
+                        None => NodeState::Error { message: format!("{e:#}") },
+                    };
+                    self.set_node_state(&entry.id, state).await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(_) => return,
+            };
+            self.set_node_state(&entry.id, NodeState::Starting).await;
             let result: Result<(Node, String)> = async {
                 match entry.role {
                     Role::Host => {
@@ -333,15 +432,30 @@ impl Manager {
             .await;
             match result {
                 Ok((node, code)) => {
-                    if let Some(rt) = self.runtimes.lock().await.get_mut(&entry.id) {
-                        rt.node = Some(node.clone());
-                        rt.join_code = code;
+                    {
+                        let mut rts = self.runtimes.lock().await;
+                        match rts.get_mut(&entry.id) {
+                            Some(rt) => {
+                                rt.node = Some(node.clone());
+                                rt.join_code = code;
+                                rt.serve_lock = Some(guard);
+                                rt.node_state = NodeState::Running;
+                            }
+                            None => {
+                                drop(rts);
+                                node.shutdown().await; // workspace was closed meanwhile
+                                return;
+                            }
+                        }
                     }
                     self.forward_events(entry.id.clone(), node);
                     (self.emit)("sf://state", json!({ "workspace_id": entry.id }));
+                    (self.emit)("sf://services", json!({}));
                     return;
                 }
                 Err(e) => {
+                    drop(guard);
+                    self.set_node_state(&entry.id, NodeState::Error { message: format!("{e:#}") }).await;
                     tracing::warn!("workspace {} offline: {e:#}; retrying in {delay:?}", entry.name);
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(Duration::from_secs(60));
@@ -363,6 +477,8 @@ impl Manager {
                     Ok(NodeEvent::FileSynced(path)) => {
                         if path.starts_with("live/") {
                             emit("sf://live", json!({ "workspace_id": workspace_id }));
+                        } else if path.starts_with("activity/") {
+                            // `sf://activity` comes from the activity poller (single source of truth).
                         } else {
                             emit("sf://state", json!({ "workspace_id": workspace_id }));
                         }
@@ -582,6 +698,13 @@ impl Manager {
         let rts = self.runtimes.lock().await;
         let rt = rts.get(id).ok_or_else(|| anyhow!("workspace {id} is not open"))?;
         if rt.join_code.is_empty() {
+            // Another process (`sentfinder serve`) hosts it: it wrote the code next to the lock.
+            if matches!(rt.node_state, NodeState::External { .. })
+                && let Ok(t) = std::fs::read_to_string(rt.entry.path.join(".sentfinder/local/host_ticket.txt"))
+                && !t.trim().is_empty()
+            {
+                return Ok(t.trim().to_string());
+            }
             bail!("still connecting to the P2P network — the join code appears in a moment");
         }
         Ok(rt.join_code.clone())
@@ -671,7 +794,148 @@ impl Manager {
         Ok(())
     }
 
+    /// Sync status of every registered workspace.
+    pub async fn sync_status(&self) -> Vec<SyncStatus> {
+        let reg = self.registry.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut snap = Vec::new();
+        {
+            let rts = self.runtimes.lock().await;
+            for e in reg.into_iter().filter(|e| e.path.join(".sentfinder/workspace.json").exists()) {
+                let rt = rts.get(&e.id).map(|rt| (rt.node_state.clone(), rt.node.clone()));
+                snap.push((e, rt));
+            }
+        }
+        let mut out = Vec::new();
+        for (e, rt) in snap {
+            let mut st = SyncStatus {
+                workspace_id: e.id.clone(),
+                name: e.name.clone(),
+                path: e.path.display().to_string(),
+                state: "starting".into(),
+                detail: String::new(),
+                external_pid: None,
+                external_owner: None,
+                peers: 0,
+                connection: None,
+                is_host: e.role == Role::Host,
+            };
+            match rt {
+                None => {
+                    st.state = "error".into();
+                    st.detail = "workspace is not loaded".into();
+                }
+                Some((NodeState::Starting, _)) => {
+                    st.detail = if st.is_host { "Starting the sync node…".into() } else { "Connecting to the host…".into() };
+                }
+                Some((NodeState::Disabled, _)) => {
+                    st.state = "offline".into();
+                    st.detail = "Networking is off".into();
+                }
+                Some((NodeState::Error { message }, _)) => {
+                    st.state = "error".into();
+                    st.detail = message;
+                }
+                Some((NodeState::External { pid, owner }, _)) => {
+                    st.state = "external".into();
+                    st.detail = format!("Already syncing in {} (pid {pid})", owner.label());
+                    st.external_pid = Some(pid);
+                    st.external_owner = Some(owner);
+                }
+                Some((NodeState::Running, node)) => {
+                    st.state = "running".into();
+                    let peers = match node {
+                        Some(n) => n.peers().await,
+                        None => vec![],
+                    };
+                    st.peers = peers.len();
+                    st.connection = connection_label(&peers);
+                    st.detail = match (st.peers, &st.connection) {
+                        (0, _) => if st.is_host { "Hosting — waiting for devices".into() } else { "Connected — host offline, reconnecting".into() },
+                        (n, Some(c)) => format!("{n} device{} connected · {c}", if n == 1 { "" } else { "s" }),
+                        (n, None) => format!("{n} device{} connected", if n == 1 { "" } else { "s" }),
+                    };
+                }
+            }
+            out.push(st);
+        }
+        out
+    }
+
+    /// Stop the external process syncing this workspace so the app's node can start.
+    pub async fn take_over_serve(&self, id: &str) -> Result<()> {
+        let root = {
+            let rts = self.runtimes.lock().await;
+            let rt = rts.get(id).ok_or_else(|| anyhow!("workspace {id} is not open"))?;
+            if rt.node.is_some() {
+                return Ok(()); // already running in this app
+            }
+            rt.entry.path.clone()
+        };
+        let path = locks::serve_lock_path(&root);
+        tokio::task::spawn_blocking(move || locks::take_over(&path, Duration::from_secs(10))).await??;
+        (self.emit)("sf://services", json!({}));
+        Ok(())
+    }
+
+    /// Activity records (this device's agents and synced peers') of a workspace.
+    pub async fn list_activity(&self, id: &str) -> Result<Vec<AgentActivity>> {
+        let (store, _, _) = self.handle(id).await?;
+        tokio::task::spawn_blocking(move || store.list_activity()).await?
+    }
+
+    /// Compare activity records with the last poll and emit `sf://activity`
+    /// (`{workspace_id, activity}`) for every new or changed one. The first poll of a workspace
+    /// only records the baseline.
+    pub async fn poll_activity(&self) {
+        let ids: Vec<(String, Arc<Store>)> =
+            self.runtimes.lock().await.iter().map(|(id, rt)| (id.clone(), rt.store.clone())).collect();
+        for (id, store) in ids {
+            let Ok(Ok(list)) = tokio::task::spawn_blocking(move || store.list_activity()).await else { continue };
+            let mut changed = Vec::new();
+            {
+                let mut seen = self.activity_seen.lock().unwrap_or_else(|e| e.into_inner());
+                let first = self.activity_ws.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+                for a in list {
+                    let key = (id.clone(), a.agent.clone());
+                    if seen.get(&key) != Some(&a) {
+                        seen.insert(key, a.clone());
+                        if !first {
+                            changed.push(a);
+                        }
+                    }
+                }
+            }
+            for a in changed {
+                (self.emit)("sf://activity", json!({ "workspace_id": id, "activity": a }));
+            }
+        }
+    }
+
+    /// Poll `.sentfinder/activity/` of every open workspace once a second until shutdown.
+    /// Covers local writes (in-app and CLI autopilots) and files synced from peers.
+    pub fn spawn_activity_poller(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            while !me.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                tick.tick().await;
+                me.poll_activity().await;
+            }
+        });
+    }
+
+    /// This device's id in a workspace (used to bind in-app agents to this device).
+    pub async fn device_id_of(&self, id: &str) -> Result<String> {
+        Ok(self.handle(id).await?.1)
+    }
+
+    pub async fn store_of(&self, id: &str) -> Result<Arc<Store>> {
+        Ok(self.handle(id).await?.0)
+    }
+
     pub async fn shutdown(&self) {
+        self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
         let shares: Vec<_> = self.live.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, s)| s).collect();
         for s in shares {
             let _ = tokio::task::spawn_blocking(move || s.stop()).await;
@@ -683,6 +947,15 @@ impl Manager {
             }
         }
     }
+}
+
+/// "Direct" when any peer link is a direct (LAN/P2P) path, "Relay" when all go through a relay.
+fn connection_label(peers: &[Device]) -> Option<String> {
+    if peers.is_empty() {
+        return None;
+    }
+    let direct = peers.iter().any(|d| matches!(d.connection, ConnectionMode::DirectLan | ConnectionMode::DirectP2pWan));
+    Some(if direct { "Direct" } else { "Relay" }.to_string())
 }
 
 fn summary_of(rt: &Runtime) -> WorkspaceSummary {
@@ -804,6 +1077,117 @@ mod tests {
         assert_eq!(again.id, s.id);
         let st2 = m2.open(&s.id).await.unwrap();
         assert_eq!(st2.summary.name, "MyApp");
+    }
+
+    #[tokio::test]
+    async fn activity_poller_emits_new_and_changed_records_but_not_the_baseline() {
+        use sentfinder_core::activity::{ActivityState, AgentActivity};
+        let d = tempfile::tempdir().unwrap();
+        let events: Arc<StdMutex<Vec<(String, Value)>>> = Arc::new(StdMutex::new(Vec::new()));
+        let e2 = events.clone();
+        let emit: EmitFn = Arc::new(move |n, v| e2.lock().unwrap().push((n.to_string(), v)));
+        let m = Manager::new(d.path().join("appdata"), false, emit);
+        let root = d.path().join("W");
+        let s = m.create(root.to_str().unwrap(), None).await.unwrap();
+        let store = m.store_of(&s.id).await.unwrap();
+        let act = |state, summary: &str| AgentActivity {
+            agent: "hermes".into(),
+            device_id: "d".into(),
+            device_name: "Mac".into(),
+            platform: "macos".into(),
+            state,
+            summary: summary.into(),
+            command: "hermes".into(),
+            ..Default::default()
+        };
+        let activity_events = || events.lock().unwrap().iter().filter(|(n, _)| n == "sf://activity").cloned().collect::<Vec<_>>();
+
+        // Baseline with no files, then the first record appears: it must be announced.
+        m.poll_activity().await;
+        assert!(activity_events().is_empty());
+        store.write_activity(&act(ActivityState::Running, "first")).unwrap();
+        m.poll_activity().await;
+        let ev = activity_events();
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].1["workspace_id"], s.id.as_str());
+        assert_eq!(ev[0].1["activity"]["agent"], "hermes");
+        assert_eq!(ev[0].1["activity"]["state"], "running");
+        // Unchanged → quiet. Changed → emitted again. A record synced in from a peer counts too.
+        m.poll_activity().await;
+        assert_eq!(activity_events().len(), 1);
+        store.write_activity(&act(ActivityState::Done, "first")).unwrap();
+        m.poll_activity().await;
+        assert_eq!(activity_events().len(), 2);
+        let peer = serde_json::to_vec(&AgentActivity { agent: "claude-win".into(), ..act(ActivityState::Waking, "peer") }).unwrap();
+        store.write_rel("activity/claude-win.json", &peer).unwrap();
+        m.poll_activity().await;
+        let ev = activity_events();
+        assert_eq!(ev.len(), 3);
+        assert_eq!(ev[2].1["activity"]["agent"], "claude-win");
+        assert_eq!(m.list_activity(&s.id).await.unwrap().len(), 2);
+        m.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn external_serve_lock_keeps_the_app_from_starting_a_second_node() {
+        let d = tempfile::tempdir().unwrap();
+        let events: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let e2 = events.clone();
+        let emit: EmitFn = Arc::new(move |n, _| e2.lock().unwrap().push(n.to_string()));
+        // networking = true: the node loop runs, but the live foreign lock stops it before any
+        // endpoint is created.
+        let m = Manager::new(d.path().join("appdata"), true, emit);
+        let root = d.path().join("W");
+        std::fs::create_dir_all(root.join(".sentfinder/local")).unwrap();
+        let mut ext = if cfg!(windows) {
+            std::process::Command::new("ping").args(["-n", "120", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+        } else {
+            std::process::Command::new("sleep").arg("120").spawn().unwrap()
+        };
+        let lock = serde_json::json!({ "pid": ext.id(), "owner": "cli", "started_ms": 1 });
+        std::fs::write(root.join(".sentfinder/local/serve.lock"), lock.to_string()).unwrap();
+        std::fs::write(root.join(".sentfinder/local/host_ticket.txt"), "sf2-EXTERNALTICKET\n").unwrap();
+
+        let s = m.create(root.to_str().unwrap(), None).await.unwrap();
+        let mut st = m.sync_status().await.remove(0);
+        for _ in 0..50 {
+            if st.state == "external" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            st = m.sync_status().await.remove(0);
+        }
+        assert_eq!(st.state, "external", "{st:?}");
+        assert_eq!(st.external_pid, Some(ext.id()));
+        assert_eq!(st.external_owner, Some(LockOwner::Cli));
+        assert!(st.detail.contains("sentfinder CLI"), "{}", st.detail);
+        assert_eq!(st.workspace_id, s.id);
+        assert!(events.lock().unwrap().iter().any(|n| n == "sf://services"));
+        // The join code comes from the external host's ticket file; the app's lock is not taken.
+        assert_eq!(m.join_code(&s.id).await.unwrap(), "sf2-EXTERNALTICKET");
+        assert_eq!(locks::read_lock(&locks::serve_lock_path(&root)).unwrap().pid, ext.id());
+        assert!(m.workspace_root(&s.id).await.is_ok());
+
+        // Take over stops the foreign process; the lock is free for the app's node.
+        m.take_over_serve(&s.id).await.unwrap();
+        let _ = ext.wait();
+        assert!(!locks::serve_lock_path(&root).exists() || locks::read_lock(&locks::serve_lock_path(&root)).is_some_and(|l| l.owner == LockOwner::App));
+        m.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sync_status_without_networking_is_offline() {
+        let (d, m, _log) = manager();
+        let root = d.path().join("W");
+        m.create(root.to_str().unwrap(), None).await.unwrap();
+        let st = m.sync_status().await;
+        assert_eq!(st.len(), 1);
+        assert_eq!(st[0].state, "offline");
+        assert!(st[0].is_host);
+        let v = serde_json::to_value(&st[0]).unwrap();
+        for k in ["workspace_id", "name", "path", "state", "detail", "external_pid", "external_owner", "peers", "connection", "is_host"] {
+            assert!(v.get(k).is_some(), "{k}");
+        }
     }
 
     #[test]

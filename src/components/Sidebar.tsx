@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bot, Check, ChevronsUpDown, FolderPlus, LogIn, Monitor, Network } from "lucide-react";
-import { CONNECTION_LABEL, type WorkspaceState, type WorkspaceSummary } from "../lib/types";
+import { Bot, Check, ChevronsUpDown, FolderPlus, LogIn, Monitor, Network, Settings2 } from "lucide-react";
+import { CONNECTION_LABEL, type AgentActivity, type AutopilotStatus, type WorkspaceState, type WorkspaceSummary } from "../lib/types";
+import { isActive, normalizeHandle, STATE_LABEL } from "../lib/services";
+import { AutopilotSwitch } from "./AutopilotSettings";
 import { AgentAvatar, DeviceIcon } from "./AgentAvatar";
 import { JoinCode } from "./JoinCode";
 import { LilFinderMascot } from "./LilFinderMascot";
@@ -12,11 +14,16 @@ import { WorkspaceSetup } from "./WorkspaceSetup";
 const item = { initial: { opacity: 0, x: -8 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -8 } };
 const roleLabel = (role: string) => (role === "host" ? "Host" : "Member");
 
-export function Sidebar({ state, workspaces, unread, onSwitch, onAdded }: {
+export function Sidebar({ state, workspaces, unread, onSwitch, onAdded, activity = [], autopilots = [], onToggleAutopilot, onOpenAutopilot, onOpenActivity }: {
   state: WorkspaceState; workspaces: WorkspaceSummary[]; unread: ReadonlySet<string>;
   onSwitch: (id: string) => void; onAdded: (summary: WorkspaceSummary) => Promise<void>;
+  /** Live agent activity (all devices) and this device's autopilot configs; all optional. */
+  activity?: AgentActivity[]; autopilots?: AutopilotStatus[];
+  onToggleAutopilot?: (handle: string, enabled: boolean) => Promise<void> | void;
+  onOpenAutopilot?: () => void; onOpenActivity?: () => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [setup, setSetup] = useState<"create" | "join" | null>(null);
   const [setupTitle, setSetupTitle] = useState<"create" | "join">("create");
   const switcher = useRef<HTMLDivElement>(null);
@@ -94,7 +101,9 @@ export function Sidebar({ state, workspaces, unread, onSwitch, onAdded }: {
         </section>
 
         <section className="sf-block" aria-labelledby="sf-agents-label">
-          <h2 className="sf-label" id="sf-agents-label">Active agents <span className="sf-count">{workspace.agents.length}</span></h2>
+          <h2 className="sf-label sf-label-row" id="sf-agents-label"><span>Active agents <span className="sf-count">{workspace.agents.length}</span></span>
+            {onOpenAutopilot && <button type="button" className="ap-gear" aria-label="Autopilot settings" title="Autopilot settings" onClick={onOpenAutopilot}><Settings2 size={14} aria-hidden /></button>}
+          </h2>
           {workspace.agents.length ? (
             <ul className="sf-roster-list">
               <AnimatePresence initial={false}>
@@ -102,13 +111,27 @@ export function Sidebar({ state, workspaces, unread, onSwitch, onAdded }: {
                   const device = a.device_id ? devices.get(a.device_id) : undefined;
                   const offline = device?.connection === "offline";
                   const status = offline ? "offline" : a.status;
+                  const key = normalizeHandle(a.handle);
+                  const act = activity.find((x) => normalizeHandle(x.agent) === key);
+                  const live = act && isActive(act);
+                  const local = !!a.device_id && a.device_id === state.this_device_id;
+                  const pilot = autopilots.find((x) => normalizeHandle(x.agent) === key);
                   return (
-                    <motion.li key={a.handle} layout="position" {...item}>
+                    <motion.li key={a.handle} layout="position" {...item} data-live={live ? "true" : undefined}>
                       <AgentAvatar handle={a.handle} />
-                      <span className="sf-roster-text"><strong>@{a.handle}</strong><small>{device?.name || a.display_name || "Unassigned"} · {status.replaceAll("_", " ")}</small></span>
-                      {status === "working" && <i className="sf-dot sf-dot-sky sf-dot-pulse" aria-label="Working" />}
-                      {status === "awaiting_approval" && <i className="sf-dot sf-dot-warn sf-dot-pulse" aria-label="Awaiting approval" />}
-                      {status === "idle" && <i className="sf-dot sf-dot-ok" aria-label="Idle" />}
+                      <button type="button" className="sf-roster-text sf-roster-btn" disabled={!onOpenActivity} onClick={onOpenActivity} title={act?.summary || undefined}>
+                        <strong>@{a.handle}</strong>
+                        {live && act.summary
+                          ? <small className="sf-roster-live">{act.summary}</small>
+                          : <small>{device?.name || a.display_name || "Unassigned"} · {status.replaceAll("_", " ")}{act && !local && act.state !== "idle" ? ` · ${STATE_LABEL[act.state].toLowerCase()}` : ""}</small>}
+                      </button>
+                      {local && onToggleAutopilot
+                        ? <AutopilotSwitch checked={!!pilot?.enabled} busy={switching === key} label={`Autopilot for @${a.handle}`}
+                            onChange={async (next) => { setSwitching(key); try { await onToggleAutopilot(a.handle, next); } finally { setSwitching(null); } }} />
+                        : live ? <i className="sf-dot sf-dot-sky sf-dot-pulse" aria-label="Working" />
+                        : status === "working" ? <i className="sf-dot sf-dot-sky sf-dot-pulse" aria-label="Working" />
+                        : status === "awaiting_approval" ? <i className="sf-dot sf-dot-warn sf-dot-pulse" aria-label="Awaiting approval" />
+                        : status === "idle" ? <i className="sf-dot sf-dot-ok" aria-label="Idle" /> : null}
                     </motion.li>
                   );
                 })}
