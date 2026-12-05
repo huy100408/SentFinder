@@ -13,7 +13,7 @@ class VerifyIpaTest(unittest.TestCase):
         app = "Payload/SentFinder.app/"
         metadata = {
             "CFBundleIdentifier": "dev.sentfinder.app", "CFBundleExecutable": "SentFinder",
-            "CFBundleShortVersionString": "0.4.0", "MinimumOSVersion": "15.0",
+            "CFBundleShortVersionString": "0.5.0", "MinimumOSVersion": "15.0",
             "NSLocalNetworkUsageDescription": "Find and sync devices.",
             "NSBonjourServices": ["_sentfinder._udp"],
         }
@@ -32,7 +32,7 @@ class VerifyIpaTest(unittest.TestCase):
 
     def test_inspects_device_executable_named_by_info_plist(self):
         report = inspect_ipa(self.make_ipa())
-        self.assertEqual(report["CFBundleShortVersionString"], "0.4.0")
+        self.assertEqual(report["CFBundleShortVersionString"], "0.5.0")
 
     def test_rejects_arm64_simulator_executable(self):
         with self.assertRaisesRegex(ValueError, "iPhoneOS"):

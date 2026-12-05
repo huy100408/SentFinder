@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 — Crew hub, worktrees and Away mode
+
+- **Crew hub:** Turn a goal into an editable plan. Nothing starts until you approve it, and a run uses only the approved snapshot of the plan, so later edits do not change work in progress.
+- **Crew recipes:** Start from Bug fixer, PR reviewer, Release crew, UI builder or Overnight test crew. Preview each recipe's tools, permissions and budget first. A recipe creates a draft only; it never starts agents by itself.
+- **Isolated task worktrees:** Each task runs in its own git worktree. Checks run as argv commands with a scrubbed environment (no shell). You confirm an independent review, and accepted work merges with `merge --no-ff`. SentFinder never force-pushes or pushes.
+- **Finished-work inbox:** Review finished tasks with their evidence in one place. Claims from another device are shown as "Unverified (from peer)" until checked locally.
+- **Proof-of-work recap:** Export or share a recap of what was done. Privacy defaults apply, so sensitive details are left out unless you include them.
+- **Usage-limit rescue:** When an agent hits a usage limit, SentFinder saves a checkpoint and marks the task blocked. After you reconcile the state and approve a new attempt, work continues from the checkpoint. Earlier steps are not replayed.
+- **Connect wizard and pairing:** A guided wizard, CLI discovery and phone pairing show a fingerprint to compare before the devices trust each other.
+- **Phone approvals:** The phone shows the exact action and its evidence. Decisions are signed and single-use, so they cannot be replayed.
+- **Away mode for Claude Code:** A two-process `PreToolUse` hook sends sensitive actions, including builds and tests, to your phone for approval. It fails closed: if the hook or the phone is unreachable, the action is denied. Other runners are refused in Away mode.
+- **Copy and selection:** Content can be selected and copied again; interface chrome (buttons, headers) stays non-selectable.
+
+### Limitations
+
+- Away mode is a permission gate, not an OS sandbox. It does not contain a process that is already running.
+- The phone app must be open to receive an approval. There is no background push notification.
+- Away mode supports Claude Code only; Hermes and Codex CLI are refused.
+- Worktree merges are local. SentFinder does not push, force-push or rewrite history.
+
 ## 0.4.0 — Statistics, schedules and iPhone companion
 
 - **Statistics:** See workspace activity, agent health, run outcomes, reply times, and token and cost totals in a new tab or with `sentfinder stats`. Costs are labeled as estimates when they use the editable price list. Daily limits hold new runs when recorded spend or tokens reach the budget.

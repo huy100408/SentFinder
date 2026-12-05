@@ -23,6 +23,7 @@ const releaseSection = (html, id) => html.match(new RegExp(`<section id="${id}"[
 
 for (const [id, features] of Object.entries({
   v030: ["activity", "pause", "receipts", "stall", "pickup", "update"],
+  v050: ["crew-hub", "recipes", "worktrees", "inbox", "recap", "rescue", "pairing", "phone-approvals", "away", "copy"],
   v040: ["stats", "budget", "health", "stats-cli", "schedule", "steer", "handoff", "notification", "replay", "file", "clipboard", "voice", "templates", "phone"],
 })) {
   test(`${id} ships light, labeled illustrations and one short caption per feature`, (t) => {

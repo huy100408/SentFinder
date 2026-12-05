@@ -73,6 +73,12 @@ pub fn run() {
             crate::post_message,
             crate::list_activity,
             crate::decide_approval,
+            // Phone-safe signed gates: review + sign only. Owner-side consume/Away/pairing stay desktop.
+            crate::gates::gate_list,
+            crate::gates::gate_get,
+            crate::gates::gate_decide,
+            crate::gates::pairing_phone_info,
+            crate::gates::pairing_trust_owner,
             control_agent,
             steer_agent,
             crate::stats::get_stats,

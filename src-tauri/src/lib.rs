@@ -26,6 +26,21 @@ mod templates;
 mod voice_summary;
 #[cfg(desktop)]
 mod updates;
+#[cfg(desktop)]
+mod orchestration;
+#[cfg(desktop)]
+mod recipes;
+#[cfg(desktop)]
+mod deliveries;
+#[cfg(desktop)]
+mod task_runs;
+#[cfg(desktop)]
+mod checkpoints;
+#[cfg(desktop)]
+mod recap;
+mod gates;
+#[cfg(desktop)]
+mod pairing;
 
 #[cfg(desktop)]
 use permissions::Permission;
@@ -756,6 +771,47 @@ pub fn run() {
             templates::save_workspace_template,
             templates::apply_template,
             templates::apply_workspace_device_template,
+            orchestration::plan_create,
+            orchestration::plan_save,
+            orchestration::plan_validate,
+            orchestration::plan_get,
+            orchestration::plan_list,
+            orchestration::plan_hash,
+            orchestration::plan_request_approval,
+            orchestration::plan_approve,
+            orchestration::plan_start,
+            recipes::recipe_list,
+            recipes::recipe_preview,
+            recipes::recipe_request_approval,
+            recipes::recipe_activate,
+            deliveries::delivery_list,
+            deliveries::delivery_inbox,
+            deliveries::delivery_approve,
+            deliveries::delivery_request_changes,
+            recap::recap_preview,
+            recap::recap_export,
+            recap::recap_share,
+            gates::gate_list,
+            gates::gate_get,
+            gates::gate_decide,
+            gates::pairing_phone_info,
+            gates::pairing_trust_owner,
+            gates::gate_apply_decision,
+            gates::away_status,
+            gates::away_set,
+            pairing::pairing_preview,
+            pairing::pairing_confirm_phone,
+            pairing::pairing_replace_phone,
+            pairing::discover_agent_clis,
+            task_runs::task_prepare_worktree,
+            task_runs::task_run_gates,
+            task_runs::task_run_preview,
+            task_runs::task_record_review,
+            task_runs::task_merge,
+            task_runs::task_run_get,
+            checkpoints::checkpoint_list,
+            checkpoints::checkpoint_get,
+            checkpoints::checkpoint_reconcile,
             lil_finder_summarize,
             lil_finder_chat,
             lil_finder_dispatch,

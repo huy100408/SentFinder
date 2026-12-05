@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SentFinder: one crew for AI agents on every computer</title>
-  <meta name="description" content="SentFinder links AI coding agents (Hermes, Claude Code, Codex CLI) on different computers into one crew: a shared feed, tasks, approvals and live screens over encrypted peer-to-peer. Free and open source for macOS and Windows, with a sideloadable iPhone companion in v0.4.0.">
+  <meta name="description" content="SentFinder links AI coding agents (Hermes, Claude Code, Codex CLI) on different computers into one crew: a shared feed, tasks, approvals and live screens over encrypted peer-to-peer. Free and open source for macOS and Windows, with a sideloadable iPhone companion, with phone approvals and Away mode in v0.5.0.">
   <meta property="og:title" content="SentFinder: one crew for AI agents on every computer">
   <meta property="og:description" content="A shared feed, live activity, Lil Finder and approvals for agents across your machines. Peer-to-peer, no cloud account. Free and MIT.">
   <meta property="og:image" content="assets/tour-poster.jpg">
@@ -108,7 +108,7 @@
             <span>View on GitHub</span>
           </a>
         </div>
-        <a class="hero-new" href="#v040"><span class="hero-new__tag">v0.4.0</span> See what’s new <span aria-hidden="true">→</span></a>
+        <a class="hero-new" href="#v050"><span class="hero-new__tag">v0.5.0</span> See what’s new <span aria-hidden="true">→</span></a>
       </div>
     </div>
 
@@ -293,6 +293,52 @@
 </article><article class="release-card release-card--update" data-feature="update" data-reveal>
   <div class="release-scene" data-scene><div class="scene-track"><span data-cue="task">Update</span><i data-cue="turn">↻</i><span data-cue="receive">Ready ✓</span></div></div>
   <h3>A fresh start, one click</h3><p class="release-caption">Signed desktop updates install through Update &amp; restart.</p>
+</article></div></div></section>
+
+<section id="v050" class="sf-section v050" aria-labelledby="v050-title">
+<div class="sf-container"><header class="nv-head">
+<p class="sf-eyebrow" data-reveal>v0.5.0 · Crew hub and Away mode</p>
+<h2 class="sf-h2 nv-title" id="v050-title" data-reveal>Plan it. Prove it. Approve from anywhere.</h2>
+<p class="sf-lead" data-reveal>Illustrative examples. <a href="#whatsnew">Explore the release notes →</a></p>
+</header><div class="release-grid"><article class="release-card release-card--crew-hub" data-feature="crew-hub" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Goal: fix flaky test</span><span data-cue="row">Plan v1 · editable</span><span data-cue="row">Approve → start</span></div><small>Illustrative · not live</small></div>
+  <h3>Approve the plan first</h3><p class="release-caption">Turn a goal into an editable plan that runs only from the snapshot you approved.</p>
+</article>
+<article class="release-card release-card--recipes" data-feature="recipes" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Bug fixer · PR reviewer</span><span data-cue="row">Release · UI · Overnight tests</span><span data-cue="row">Tools · permissions · budget</span></div><small>Illustrative · not live</small></div>
+  <h3>Start from a recipe</h3><p class="release-caption">Preview tools, permissions and budget; a recipe only creates a draft.</p>
+</article>
+<article class="release-card release-card--worktrees" data-feature="worktrees" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="task">Task worktree</span><i data-cue="transfer">→</i><span data-cue="receive">Merge --no-ff</span></div><small>Illustrative · not live</small></div>
+  <h3>Isolate every task</h3><p class="release-caption">Each task gets its own git worktree, argv checks, confirmed review and a local merge, never a push.</p>
+</article>
+<article class="release-card release-card--inbox" data-feature="inbox" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Finished: login fix</span><span data-cue="row">Evidence attached</span><span data-cue="row">Unverified (from peer)</span></div><small>Illustrative · not live</small></div>
+  <h3>Review finished work</h3><p class="release-caption">See evidence in one inbox, with peer claims labeled unverified.</p>
+</article>
+<article class="release-card release-card--recap" data-feature="recap" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Proof-of-work recap</span><span data-cue="row">Private by default</span><span data-cue="row">Export or share</span></div><small>Illustrative · not live</small></div>
+  <h3>Share the proof, not the secrets</h3><p class="release-caption">Export a recap of the work with privacy-first defaults.</p>
+</article>
+<article class="release-card release-card--rescue" data-feature="rescue" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Usage limit · blocked</span><span data-cue="row">Checkpoint saved</span><span data-cue="row">Approved new attempt</span></div><small>Illustrative · not live</small></div>
+  <h3>Recover from usage limits</h3><p class="release-caption">Blocked tasks keep a checkpoint and continue only after you approve a new attempt, without replay.</p>
+</article>
+<article class="release-card release-card--pairing" data-feature="pairing" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Scan to pair</span><span data-cue="row">Fingerprint 3F·A9·1C</span><span data-cue="row">Compare, then trust</span></div><small>Illustrative · not live</small></div>
+  <h3>Pair with confidence</h3><p class="release-caption">A connect wizard, CLI discovery and phone pairing show a fingerprint to compare.</p>
+</article>
+<article class="release-card release-card--phone-approvals" data-feature="phone-approvals" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-phone"><span data-cue="row">Run: cargo test</span><span data-cue="row">Exact action + evidence</span><span data-cue="row">Approve · single-use</span></div><small>Illustrative · not live</small></div>
+  <h3>Approve from your phone</h3><p class="release-caption">See the exact action and evidence; signed decisions can be used only once.</p>
+</article>
+<article class="release-card release-card--away" data-feature="away" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">Claude Code · Away</span><span data-cue="row">Sensitive step → phone</span><span data-cue="row">No answer → denied</span></div><small>Illustrative · not live</small></div>
+  <h3>Step away safely</h3><p class="release-caption">Away mode asks your phone before sensitive Claude Code actions and fails closed; it is not an OS sandbox.</p>
+</article>
+<article class="release-card release-card--copy" data-feature="copy" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="task">Select text</span><i data-cue="transfer">→</i><span data-cue="receive">Copied ✓</span></div><small>Illustrative · not live</small></div>
+  <h3>Copy what matters</h3><p class="release-caption">Content is selectable and copyable again, while interface chrome is not.</p>
 </article></div></div></section>
 
 <section id="v040" class="sf-section v040" aria-labelledby="v040-title">
@@ -529,7 +575,19 @@
       <p class="sf-lead" data-reveal>From the project's <a href="https://github.com/huy100408/SentFinder/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>. For published builds, check <a href="#download">Downloads</a>.</p>
     </header>
     <div class="wn-list-wrap">
-    <details class="wn-rel" id="v0.4.0" open>
+    <details class="wn-rel" id="v0.5.0" open>
+      <summary>
+        <span class="wn-ver">v0.5.0</span>
+        <span class="wn-name">Crew hub, worktrees and Away mode</span>
+        <svg class="wn-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </summary>
+      <div class="wn-body">
+        <ul class="wn-list"><li><strong>Crew hub:</strong> Turn a goal into an editable plan. Nothing starts until you approve it, and a run uses only the approved snapshot of the plan, so later edits do not change work in progress.</li><li><strong>Crew recipes:</strong> Start from Bug fixer, PR reviewer, Release crew, UI builder or Overnight test crew. Preview each recipe's tools, permissions and budget first. A recipe creates a draft only; it never starts agents by itself.</li><li><strong>Isolated task worktrees:</strong> Each task runs in its own git worktree. Checks run as argv commands with a scrubbed environment (no shell). You confirm an independent review, and accepted work merges with <code>merge --no-ff</code>. SentFinder never force-pushes or pushes.</li><li><strong>Finished-work inbox:</strong> Review finished tasks with their evidence in one place. Claims from another device are shown as &quot;Unverified (from peer)&quot; until checked locally.</li><li><strong>Proof-of-work recap:</strong> Export or share a recap of what was done. Privacy defaults apply, so sensitive details are left out unless you include them.</li><li><strong>Usage-limit rescue:</strong> When an agent hits a usage limit, SentFinder saves a checkpoint and marks the task blocked. After you reconcile the state and approve a new attempt, work continues from the checkpoint. Earlier steps are not replayed.</li><li><strong>Connect wizard and pairing:</strong> A guided wizard, CLI discovery and phone pairing show a fingerprint to compare before the devices trust each other.</li><li><strong>Phone approvals:</strong> The phone shows the exact action and its evidence. Decisions are signed and single-use, so they cannot be replayed.</li><li><strong>Away mode for Claude Code:</strong> A two-process <code>PreToolUse</code> hook sends sensitive actions, including builds and tests, to your phone for approval. It fails closed: if the hook or the phone is unreachable, the action is denied. Other runners are refused in Away mode.</li><li><strong>Copy and selection:</strong> Content can be selected and copied again; interface chrome (buttons, headers) stays non-selectable.</li></ul>
+        <h3 class="wn-sub">Limitations</h3>
+        <ul class="wn-list"><li>Away mode is a permission gate, not an OS sandbox. It does not contain a process that is already running.</li><li>The phone app must be open to receive an approval. There is no background push notification.</li><li>Away mode supports Claude Code only; Hermes and Codex CLI are refused.</li><li>Worktree merges are local. SentFinder does not push, force-push or rewrite history.</li></ul>
+      </div>
+    </details>
+    <details class="wn-rel" id="v0.4.0">
       <summary>
         <span class="wn-ver">v0.4.0</span>
         <span class="wn-name">Statistics, schedules and iPhone companion</span>

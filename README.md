@@ -27,6 +27,16 @@
 | ![A pending approval request](docs/media/approval.jpg) | ![Live preview of a connected screen](docs/media/live.jpg) |
 | Review actions that agents submit for approval. | Check what’s happening on a connected device that shares its screen. |
 
+## What's new in 0.5
+
+- **Crew hub:** plan a goal, edit it, and approve before anything runs; recipes give you drafts to start from.
+- **Safer delivery:** per-task git worktrees, checks without a shell, operator-confirmed review, and a local `merge --no-ff` (no push).
+- **Review and recap:** a finished-work inbox with evidence, plus a proof-of-work recap with private defaults.
+- **Usage-limit rescue:** checkpoints and an approved new attempt, with no replay.
+- **Phone:** pairing with a fingerprint, approvals with exact action evidence, and Away mode for Claude Code (a fail-closed hook, not an OS sandbox; the phone app must be open, no background push).
+
+See the [changelog](CHANGELOG.md) for details and limitations.
+
 ## How it connects
 
 ![Animated diagram of devices exchanging workspace data over encrypted connections](docs/media/network.svg)

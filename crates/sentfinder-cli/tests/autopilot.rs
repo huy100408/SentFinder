@@ -100,3 +100,103 @@ fn cli_autopilot_publishes_synced_activity_and_releases_its_lock() {
     assert_eq!(a["runs_today"], 1);
     assert!(!tmp.path().join(".sentfinder/local/autopilot-bot.lock").exists());
 }
+
+// ───────────── Away launch gate ─────────────
+
+/// A fake agent CLI named `name`: `--version` prints `version`; any other call appends its args
+/// to `log` and exits 0.
+fn fake_cli(dir: &std::path::Path, name: &str, version: &str, log: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        let p = dir.join(format!("{name}.cmd"));
+        let body = format!("@echo off\r\nif \"%1\"==\"--version\" (\r\n  echo {version}\r\n  exit /b 0\r\n)\r\necho called %1 %2 >> \"{}\"\r\nexit /b 0\r\n", log.display());
+        std::fs::write(&p, body).unwrap();
+        p.to_str().unwrap().to_owned()
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        let body = format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '{version}'; exit 0; fi\necho \"$@\" >> '{}'\nexit 0\n", log.display());
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_str().unwrap().to_owned()
+    }
+}
+
+fn set_away(root: &std::path::Path, on: bool) {
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(".sentfinder/workspace.json")).unwrap()).unwrap();
+    let d = root.join(".sentfinder/local/orchestration/v1");
+    std::fs::create_dir_all(&d).unwrap();
+    let body = serde_json::json!({"version":1,"workspace_id":meta["id"],"enabled":on,"phone_device_id":"phone"});
+    std::fs::write(d.join("away.json"), body.to_string()).unwrap();
+}
+
+/// Workspace with one pending message for @bot; runs `autopilot --once` with `runner` and returns
+/// (agent log lines, feed text, leftover away-settings files).
+fn away_run(runner_name: &str, version: &str, away: bool, hook_exe: Option<&str>) -> (Vec<String>, String, usize) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    sf(&["init", dir, "--name", "Away"]);
+    sf(&["send", dir, "--as", "alice", "@bot please check"]);
+    if away {
+        set_away(tmp.path(), true);
+    }
+    let bin_dir = tempfile::tempdir().unwrap();
+    let log = bin_dir.path().join("calls.txt");
+    let runner = fake_cli(bin_dir.path(), runner_name, version, &log);
+    let mut c = Command::new(BIN);
+    c.args(["autopilot", dir, "--agent", "bot", "--once", "--catch-up", "--no-notify", "--", &runner, "-x"]);
+    match hook_exe {
+        Some(x) => c.env("SENTFINDER_AWAY_HOOK_EXE", x),
+        None => c.env_remove("SENTFINDER_AWAY_HOOK_EXE"),
+    };
+    c.output().unwrap();
+    let calls = std::fs::read_to_string(&log).map(|t| t.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let feed = sf(&["feed", dir, "--limit", "50"]);
+    let leftover = std::fs::read_dir(tmp.path().join(".sentfinder/local"))
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("away-settings-"))
+        .count();
+    (calls, feed, leftover)
+}
+
+#[test]
+fn away_on_passes_run_scoped_settings_to_claude() {
+    let (calls, feed, leftover) = away_run("claude", "2.1.331", true, None);
+    assert_eq!(calls.len(), 1, "feed:\n{feed}");
+    assert!(calls[0].contains("--settings") && calls[0].contains("away-settings-"), "{}", calls[0]);
+    assert_eq!(leftover, 0, "settings file is removed after the run");
+}
+
+#[test]
+fn away_off_leaves_the_claude_command_unchanged() {
+    let (calls, _feed, _) = away_run("claude", "2.1.331", false, None);
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].contains("--settings"), "{}", calls[0]);
+}
+
+#[test]
+fn away_on_refuses_to_spawn_when_selftest_fails() {
+    let missing = std::env::temp_dir().join("sentfinder-no-such-hook-exe");
+    let (calls, feed, _) = away_run("claude", "2.1.331", true, missing.to_str());
+    assert!(calls.is_empty(), "must not spawn: {calls:?}");
+    assert!(feed.contains("Away is on") && feed.contains("self-test"), "{feed}");
+}
+
+#[test]
+fn away_on_refuses_unsupported_claude_version() {
+    let (calls, feed, _) = away_run("claude", "1.0.0", true, None);
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(feed.contains("Away is on") && feed.contains("version"), "{feed}");
+}
+
+#[test]
+fn away_on_refuses_non_proven_runner() {
+    let (calls, feed, _) = away_run("codex", "0.1.0", true, None);
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(feed.contains("Away is on") && feed.contains("codex"), "{feed}");
+    // Away off: the same runner still runs.
+    let (calls, _, _) = away_run("codex", "0.1.0", false, None);
+    assert_eq!(calls.len(), 1);
+}

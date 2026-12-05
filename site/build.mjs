@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, "src");
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "");
-const ORDER = ["hero", "features", "v030", "v040", "more", "iphone", "whatsnew", "why", "requirements", "download", "thanks"];
+const ORDER = ["hero", "features", "v030", "v050", "v040", "more", "iphone", "whatsnew", "why", "requirements", "download", "thanks"];
 const REPO = "https://github.com/huy100408/SentFinder";
 const missing = [];
 

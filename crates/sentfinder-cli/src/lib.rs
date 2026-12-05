@@ -1,8 +1,11 @@
 //! Library half of the `sentfinder` CLI: the MCP server and shared helpers, so the Tauri app
 //! and integration tests can reuse them.
 
+pub mod away_hook;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod autopilot;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod checkpoint;
 pub mod control;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod mcp;

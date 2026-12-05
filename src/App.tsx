@@ -18,6 +18,7 @@ import { isActive, normalizeHandle, presetFor, useActivity, useAutopilots } from
 import { Composer } from "./components/Composer";
 
 import { RulesEditor } from "./components/RulesEditor";
+import { CrewHub } from "./components/CrewHub";
 import { Schedules } from "./components/Schedules";
 import { PipelineBuilder } from "./components/PipelineBuilder";
 import { QuickDrop } from "./components/QuickDrop";
@@ -238,6 +239,7 @@ function MainApp() {
     <AutopilotSettings key={`autopilot-${id}`} open={!!autopilotOpen} onClose={() => setAutopilotOpen(null)} workspaceId={id} autopilots={pilots.autopilots} clis={pilots.clis} refresh={pilots.refresh} prefillAgent={autopilotOpen?.prefill} notify={notify} agents={state.workspace.agents} devices={devices} thisDeviceId={state.this_device_id} />
     <RulesEditor key={`rules-${id}`} workspaceId={id} rules={state.rules} open={panel === "rules"} onClose={() => setPanel(null)} />
     <Schedules key={`schedules-${id}`} workspaceId={id} agents={state.workspace.agents.map((agent) => agent.handle)} open={panel === "schedules"} onClose={() => setPanel(null)} />
+    <CrewHub key={`crew-${id}`} workspaceId={id} devices={devices} open={panel === "crew"} onClose={() => setPanel(null)} />
     <PipelineBuilder key={`pipes-${id}`} workspaceId={id} pipelines={state.pipelines} open={panel === "pipelines"} onClose={() => setPanel(null)} />
     <AnimatePresence>{toast && <motion.div key="toast" className={`sf-toast ${toast.kind === "error" ? "sf-toast-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }} transition={{ type: "spring", stiffness: 460, damping: 30 }}>
       {toast.kind === "error" ? <CircleAlert size={16} /> : <Check size={16} />} {toast.text}

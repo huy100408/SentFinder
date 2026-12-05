@@ -484,6 +484,88 @@ pub async fn run_agent(root: &Path, agent: &str, command: &[String], prompt: &st
     }
 }
 
+// ───────────────────────── Away mode launch gate ─────────────────────────
+
+/// Settings file of one Away run; removed when dropped.
+struct AwayLaunch {
+    settings: PathBuf,
+}
+
+impl Drop for AwayLaunch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.settings);
+    }
+}
+
+/// The executable that hosts the `away-hook` subcommand: `SENTFINDER_AWAY_HOOK_EXE`, else this
+/// process when it is the CLI, else a `sentfinder` binary next to it (the Tauri app ships one).
+fn away_hook_exe() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("SENTFINDER_AWAY_HOOK_EXE").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    let me = std::env::current_exe().context("cannot locate the running executable")?;
+    let stem = me.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if stem == "sentfinder" {
+        return Ok(me);
+    }
+    let name = if cfg!(windows) { "sentfinder.exe" } else { "sentfinder" };
+    let sibling = me.parent().map(|d| d.join(name)).filter(|p| p.is_file());
+    sibling.context("no `sentfinder` CLI next to this program to host the Away approval hook")
+}
+
+fn resolve_on_path(prog: &str, path: Option<&str>) -> String {
+    if Path::new(prog).components().count() > 1 {
+        return prog.to_string();
+    }
+    let search = path.map(std::ffi::OsString::from).or_else(|| std::env::var_os("PATH"));
+    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    for dir in search.iter().flat_map(std::env::split_paths).filter(|d| d.is_absolute()) {
+        for e in exts {
+            let c = dir.join(format!("{prog}{e}"));
+            if c.is_file() {
+                return c.to_string_lossy().into_owned();
+            }
+        }
+    }
+    prog.to_string()
+}
+
+/// Away launch policy. `Ok(None)`: Away is off, run unchanged. `Ok(Some)`: Away is on, the runner
+/// is proven and hooked (see [`away_command`]). `Err`: refuse to spawn.
+fn away_gate(root: &Path, ws_id: &str, command: &[String], path: Option<&str>) -> Result<Option<AwayLaunch>> {
+    use crate::away_hook as ah;
+    if !ah::away_enabled(root, ws_id) {
+        return Ok(None);
+    }
+    let first = command.first().context("Away: empty agent command")?;
+    let runner = program_name(first).to_ascii_lowercase();
+    anyhow::ensure!(
+        ah::PROVEN_RUNNERS.contains(&runner.as_str()),
+        "`{runner}` has no verified phone-approval hook. Turn Away off or use a supported runner ({}).",
+        ah::PROVEN_RUNNERS.join(", ")
+    );
+    ah::probe_claude_version_env(&resolve_on_path(first, path), path).context("Claude Code version check failed")?;
+    ah::refuse_claude_args(&command[1..])?;
+    let exe = away_hook_exe()?;
+    let ws = std::path::absolute(root).context("workspace path")?;
+    ah::selftest(&exe, &ws).context("approval hook self-test failed")?;
+    let run_id = format!("{}-{}", now_ms(), std::process::id());
+    let settings = ah::generate_settings(&exe, &ws, &run_id, ah::DEFAULT_WAIT_SECS)?;
+    let file = root.join(".sentfinder").join("local").join(format!("away-settings-{run_id}.json"));
+    std::fs::create_dir_all(file.parent().expect("local dir"))?;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?;
+    std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(&settings)?)?;
+    Ok(Some(AwayLaunch { settings: file }))
+}
+
+/// `command` with `--settings <file>` right after the program.
+fn away_command(command: &[String], launch: &AwayLaunch) -> Result<Vec<String>> {
+    crate::away_hook::refuse_claude_args(command.get(1..).unwrap_or_default())?;
+    let mut out = command.to_vec();
+    out.splice(1..1, ["--settings".to_string(), launch.settings.to_string_lossy().into_owned()]);
+    Ok(out)
+}
+
 // ───────────────────────── streaming flags & model ─────────────────────────
 
 fn has_arg(command: &[String], names: &[&str]) -> bool {
@@ -1283,6 +1365,8 @@ struct Engine<'a> {
     running: Option<String>,
     cur_requesters: Vec<String>,
     cur_task: Option<String>,
+    /// Git HEAD of the workdir when the current run started (None outside a repo).
+    run_base_commit: Option<String>,
     metrics: RunMetrics,
     steering: Vec<control::ControlRequest>,
 }
@@ -1658,10 +1742,34 @@ impl<'a> Engine<'a> {
         let mut next_prompt = prompt;
         let log_file = log_path(self.root, &me);
         std::fs::create_dir_all(log_file.parent().expect("local dir"))?;
+        self.run_base_commit = crate::checkpoint::git_head(self.root);
         let start = Instant::now();
         let mut resuming = Vec::new();
+        // Away on: only a proven, hooked runner may start; any failure means no spawn (fail closed).
+        let away = match self.store.workspace().map_err(anyhow::Error::from).and_then(|w| away_gate(self.root, &w.id, &command, self.opts.path.as_deref())) {
+            Ok(a) => Ok(a),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                self.say(&format!("🛑 Away is on: @{me} was not started. {msg}"), self.cur_requesters.clone(), self.cur_task.clone());
+                Err(msg)
+            }
+        };
         let end = loop {
-            let run = AgentRun { root: self.root, agent: &me, command: &invocation, prompt: &next_prompt, timeout: self.opts.timeout, path: self.opts.path.as_deref() };
+            let spawn_cmd = match &away {
+                Err(msg) => {
+                    self.steering.append(&mut resuming);
+                    break RunEnd { reason: EndReason::SpawnError, detail: format!("Away refused to start the agent: {msg}"), exit_code: None, app_stop: false };
+                }
+                Ok(None) => invocation.clone(),
+                Ok(Some(l)) => match away_command(&invocation, l) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.steering.append(&mut resuming);
+                        break RunEnd { reason: EndReason::SpawnError, detail: format!("Away refused to start the agent: {e:#}"), exit_code: None, app_stop: false };
+                    }
+                },
+            };
+            let run = AgentRun { root: self.root, agent: &me, command: &spawn_cmd, prompt: &next_prompt, timeout: self.opts.timeout, path: self.opts.path.as_deref() };
             let mut pump = LogPump::new(log_file.clone(), fmt);
             self.metrics.quota_seen = false;
             let child = match spawn_agent(&run, &log_file) {
@@ -1913,10 +2021,34 @@ impl<'a> Engine<'a> {
             };
             self.say(&format!("⚠️ @{me} ended without replying: {why}"), self.cur_requesters.clone(), self.cur_task.clone());
         }
+        self.checkpoint_on_quota(end, first_reply_ms.is_some());
         self.cur_requesters.clear();
         self.cur_task = None;
+        self.run_base_commit = None;
         self.act.set_queue(&self.queue, self.store);
         self.act.flush();
+    }
+
+    /// A run that ended on a usage-limit marker: persist a sanitized local checkpoint and block
+    /// the task for human reconciliation. Never spawns or retries anything.
+    fn checkpoint_on_quota(&self, end: &RunEnd, replied: bool) {
+        if end.app_stop || !self.metrics.quota_seen || !matches!(end.reason, EndReason::Failed | EndReason::TimedOut) {
+            return;
+        }
+        let Some(task_id) = self.cur_task.clone() else { return };
+        let facts = crate::checkpoint::RunFacts {
+            agent: self.me.clone(),
+            task_id,
+            base_commit: self.run_base_commit.clone(),
+            head_commit: crate::checkpoint::git_head(self.root),
+            dirty_paths: crate::checkpoint::git_dirty_count(self.root),
+            replied,
+            observed_in_flight: end.reason == EndReason::TimedOut || self.act.cur.steps.last().is_some_and(|s| matches!(s.kind, StepKind::Tool | StepKind::Command)),
+        };
+        match crate::checkpoint::persist_quota_checkpoint(self.store, &facts) {
+            Ok(_) => self.say(&format!("⏸ @{} hit a usage limit. A checkpoint was saved and the task is blocked until an operator reconciles it; it will not be replayed automatically.", self.me), self.cur_requesters.clone(), self.cur_task.clone()),
+            Err(e) => tracing::warn!("could not save the quota checkpoint of @{}: {e:#}", self.me),
+        }
     }
 
     /// Elapsed time to the first outgoing reply/update from this device (receipts are System).
@@ -2015,6 +2147,7 @@ pub async fn run_until(root: &Path, opts: AutopilotOptions, stop: watch::Receive
         running: None,
         cur_requesters: vec![],
         cur_task: None,
+        run_base_commit: None,
         metrics: RunMetrics::default(),
         steering: Vec::new(),
     };

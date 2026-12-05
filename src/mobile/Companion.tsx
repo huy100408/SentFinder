@@ -6,11 +6,14 @@ import { ActionConfirmation } from "./ActionConfirmation";
 import { Activity } from "./Activity";
 import { JoinForm } from "./JoinForm";
 import { Statistics } from "./Statistics";
-import { invokeCommand } from "./capabilities";
+import { hasCommand, invokeCommand } from "./capabilities";
+import { GateReview } from "./GateReview";
+import * as gates from "../lib/phoneGates";
 import { useMobileWorkspace, type MobileWorkspace } from "./useMobileWorkspace";
 import "./companion.css";
 
-const TABS = ["Feed", "Activity", "Approvals", "Statistics"] as const;
+const TABS = ["Feed", "Activity", "Approvals", "Gates", "Statistics"] as const;
+const GATE_POLL_MS = 5000;
 
 type Joined = MobileWorkspace & { state: NonNullable<MobileWorkspace["state"]> };
 
@@ -106,6 +109,88 @@ function Approvals({ crew }: { crew: Joined }) {
   </section>;
 }
 
+/** Foreground-only polling for signed-gate requests addressed to this phone (no push, no background delivery). */
+function useGateRequests(workspaceId: string | undefined) {
+  const [ids, setIds] = useState<string[]>([]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!workspaceId) return;
+    let live = true;
+    const poll = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        if (!(await hasCommand("gate_list"))) return;
+        const next = await gates.gateList(workspaceId);
+        if (live) setIds(prev => prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next);
+      } catch { /* transient: keep the last list; nothing is approved by a failed poll */ }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), GATE_POLL_MS);
+    return () => { live = false; clearInterval(timer); setIds([]); };
+  }, [workspaceId, tick]);
+  return { ids, refresh: () => setTick(t => t + 1) };
+}
+
+/** Phone-side: trust the desktop owner only after its fingerprint is typed here and matches natively. */
+function TrustOwner({ workspaceId, devices, onTrusted }: { workspaceId: string; devices: { id: string; name: string }[]; onTrusted: () => void }) {
+  const [owner, setOwner] = useState("");
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function trust() {
+    if (busy || !owner || !typed.trim()) return;
+    setBusy(true);
+    setError("");
+    try { await gates.pairingTrustOwner(workspaceId, owner, typed); onTrusted(); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  return <section aria-label="Trust desktop">
+    <p>This phone ignores gate requests until you trust your desktop. Pick it and type the fingerprint shown in the desktop's Pair phone panel.</p>
+    <label>Desktop
+      <select value={owner} onChange={e => setOwner(e.target.value)}>
+        <option value="">Select the desktop…</option>
+        {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+      </select>
+    </label>
+    <label>Fingerprint shown on the desktop
+      <input value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+    </label>
+    {error && <p role="alert">{error}</p>}
+    <button type="button" className="sf-btn sf-primary" disabled={busy || !owner || !typed.trim()} onClick={() => void trust()}>Trust this desktop</button>
+  </section>;
+}
+
+function Gates({ workspaceId, ids, refresh, devices }: { workspaceId: string; ids: string[]; refresh: () => void; devices: { id: string; name: string }[] }) {
+  const [view, setView] = useState<gates.GateViewData | null>(null);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState<gates.PhonePairingInfo | null>(null);
+  const first = ids[0];
+  const [infoTick, setInfoTick] = useState(0);
+  useEffect(() => { gates.pairingPhoneInfo(workspaceId).then(setInfo, () => setInfo(null)); }, [workspaceId, infoTick]);
+  useEffect(() => {
+    let live = true;
+    setView(null);
+    setError("");
+    if (first) gates.gateGet(workspaceId, first).then(v => { if (live) setView(v); }, e => { if (live) setError(String(e)); });
+    return () => { live = false; };
+  }, [workspaceId, first]);
+
+  return <section aria-label="Signed gates">
+    <h2>Gate requests</h2>
+    {info && <p>This phone's fingerprint (enter it on the desktop to pair): <code>{info.fingerprint}</code></p>}
+    {info && info.trusted_owner === null && <TrustOwner workspaceId={workspaceId}
+      devices={devices.filter(d => d.id !== info.device_id)} onTrusted={() => { setInfoTick(t => t + 1); refresh(); }} />}
+    {error && <p role="alert">{error}</p>}
+    {!first && <p>No pending gate requests. Keep this app open to receive them.</p>}
+    {first && !view && !error && <p role="status">Loading request…</p>}
+    {view && <GateReview key={view.request.id} view={view} targetCurrent={view.target_current}
+      materialComplete={view.material_complete} onCancel={() => setView(null)}
+      onApprove={async v => { await gates.gateDecide(workspaceId, v.request.id, true); refresh(); }}
+      onReject={async v => { await gates.gateDecide(workspaceId, v.request.id, false); refresh(); }} />}
+  </section>;
+}
+
 export function Companion() {
   const crew = useMobileWorkspace();
   const { state } = crew;
@@ -115,6 +200,7 @@ export function Companion() {
   const [theme, setTheme] = useState<ThemeName>(loadTheme);
   useEffect(() => { applyTheme(theme); }, [theme]);
   const joined = state ? { ...crew, state } : undefined;
+  const pendingGates = useGateRequests(state?.summary.id);
 
   return <main className="sf-phone">
     <header className="sf-phone-top">
@@ -147,12 +233,14 @@ export function Companion() {
         {tab === "Feed" && <Feed crew={joined} />}
         {tab === "Activity" && <Activity state={joined.state} />}
         {tab === "Approvals" && <Approvals crew={joined} />}
+        {tab === "Gates" && <Gates workspaceId={joined.state.summary.id} ids={pendingGates.ids} refresh={pendingGates.refresh}
+          devices={joined.state.workspace.devices} />}
         {tab === "Statistics" && <Statistics workspaceId={joined.state.summary.id} events={crew.events}
           tasks={joined.state.tasks} approvals={joined.state.approvals} />}
       </div>
       <nav className="sf-phone-nav" aria-label="Companion views">
         {TABS.map((name) => <button key={name} className="sf-btn" aria-current={tab === name ? "page" : undefined}
-          onClick={() => setTab(name)}>{name}</button>)}
+          onClick={() => setTab(name)}>{name === "Gates" && pendingGates.ids.length ? `Gates (${pendingGates.ids.length})` : name}</button>)}
       </nav>
     </>}
   </main>;

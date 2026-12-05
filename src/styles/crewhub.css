@@ -1,0 +1,7 @@
+/* Crew hub: tabs are chrome (non-selectable); plan/delivery/connect text stays selectable. */
+.ch-hub { display: flex; flex-direction: column; gap: 12px; }
+.ch-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border, currentColor); padding-bottom: 6px; }
+.ch-tab { padding: 6px 14px; border-radius: 999px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.ch-tab[aria-selected="true"] { background: var(--accent-soft, rgba(127, 127, 127, .18)); font-weight: 600; }
+.ch-content { display: flex; flex-direction: column; gap: 16px; }
+.lf-modal-backdrop .ch-content :is(p, li, h2, h3, span, label, dd, dt, td, code, pre, input, textarea) { -webkit-user-select: text; user-select: text; }

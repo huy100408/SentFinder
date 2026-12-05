@@ -1,0 +1,15 @@
+.delivery-inbox, .recap-preview { display: grid; gap: 12px; }
+.delivery-card { border: 1px solid var(--border, #3a4a66); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+.delivery-card > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.delivery-evidence { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.delivery-evidence dt { font-weight: 600; }
+.delivery-evidence dd { margin: 0; min-width: 0; }
+.delivery-evidence pre { max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 4px 0; }
+.delivery-ok { color: #3fb27f; }
+.delivery-bad, .delivery-missing { color: #e0a030; }
+.delivery-bad { color: #e5534b; }
+.delivery-blockers { margin: 0; padding-left: 18px; color: #e0a030; }
+.delivery-actions, .recap-actions { display: flex; gap: 8px; }
+.delivery-changes { display: grid; gap: 6px; }
+.recap-frame { width: 100%; height: 360px; border: 1px solid var(--border, #3a4a66); background: #0e1420; }
+.recap-warning { color: #e0a030; }

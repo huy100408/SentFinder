@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, CalendarClock, ChartColumn, GitBranch, ListChecks, Moon, Radio, Settings2, Sun } from "lucide-react";
+import { Activity, CalendarClock, ChartColumn, GitBranch, ListChecks, Moon, Radio, Settings2, Sun, Users } from "lucide-react";
 import * as api from "../lib/api";
 import { THEME_LABEL, toggleTheme, type ThemeName } from "../lib/theme";
 import type { WorkspaceFile, WorkspaceState } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 
-export type Panel = "rules" | "pipelines" | "schedules" | "finder" | "live" | "activity" | "settings" | "statistics" | null;
+export type Panel = "rules" | "pipelines" | "schedules" | "finder" | "live" | "activity" | "settings" | "statistics" | "crew" | null;
 
 /** Shared across all panel pills so the active highlight glides between them. */
 function PanelPill({ active, label, icon, onClick, keys, title, className = "", badge }: {
@@ -37,6 +37,7 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
         <PanelPill active={panel === "rules"} label="Rules" icon={<ListChecks size={15} />} onClick={() => onPanel("rules")} />
         <PanelPill active={panel === "pipelines"} label="Pipelines" icon={<GitBranch size={15} />} onClick={() => onPanel("pipelines")} />
         <PanelPill active={panel === "schedules"} label="Schedules" icon={<CalendarClock size={15} />} onClick={() => onPanel("schedules")} />
+        <PanelPill active={panel === "crew"} label="Crew" icon={<Users size={15} />} onClick={() => onPanel("crew")} title="Crew: plan, inbox, connect" />
         <label className="sf-pill sf-gate" data-on={gate} data-busy={saving} title="Ask for approval before agents run risky actions">
           <span className="sf-pill-label">Safety Gate</span>
           <input type="checkbox" className="sf-switch-input" checked={gate} disabled={saving} aria-label="Safety Gate" onChange={async () => {

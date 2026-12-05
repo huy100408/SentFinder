@@ -168,6 +168,18 @@ enum Cmd {
         #[arg(long)]
         note: Option<String>,
     },
+    /// Internal: Claude Code PreToolUse hook for Away mode. Exits only 0 (allow) or 2 (deny).
+    #[command(hide = true)]
+    AwayHook {
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long)]
+        run: String,
+        #[arg(long, default_value_t = sentfinder_cli::away_hook::DEFAULT_WAIT_SECS)]
+        wait_secs: u64,
+        #[arg(long, hide = true)]
+        inner: bool,
+    },
     /// Run the MCP server for an agent (stdio by default, or --sse 127.0.0.1:7391)
     Mcp {
         dir: PathBuf,
@@ -227,6 +239,15 @@ const HOST_TICKET: &str = ".sentfinder/local/host_ticket.txt";
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Away hook: no logging, and every outcome maps to exit 0 or 2 (anything else fails open in Claude).
+    if let Cmd::AwayHook { workspace, run, wait_secs, inner } = &cli.cmd {
+        let code = if *inner {
+            sentfinder_cli::away_hook::inner_main(workspace, run, *wait_secs)
+        } else {
+            sentfinder_cli::away_hook::hook_main(workspace, run, *wait_secs)
+        };
+        std::process::exit(code);
+    }
     let is_mcp = matches!(cli.cmd, Cmd::Mcp { .. });
     // stdout belongs to the MCP protocol: logs always go to stderr.
     tracing_subscriber::fmt()
@@ -373,6 +394,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Live { dir, agent, interval_ms, note } => live(&dir, agent, interval_ms, note).await,
+        Cmd::AwayHook { .. } => std::process::exit(2),
         Cmd::Mcp { dir, agent, sse } => {
             let server = Arc::new(McpServer::open(dir, &agent)?);
             match sse {

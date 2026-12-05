@@ -1,5 +1,6 @@
 mod approval;
 pub mod activity;
+pub mod task_worktree;
 mod digest;
 mod handoff;
 pub mod lilfinder;
@@ -7,6 +8,7 @@ pub mod llm;
 pub mod voice;
 pub mod voice_summary;
 pub mod template;
+pub mod orchestration;
 pub mod locks;
 pub mod schedule;
 pub mod drop;

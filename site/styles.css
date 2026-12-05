@@ -470,6 +470,17 @@ button { font: inherit; color: inherit; }
 @media(prefers-reduced-motion:reduce) { .release-card { transition:none; } }
 
 
+.v050 { background: var(--bg); overflow-x: clip; }
+.v050 .release-card--crew-hub { grid-column: span 3; }
+.v050 .release-scene { background: #fff; border: 1px solid #dcecff; }
+.v050 .scene-log, .v050 .scene-track { display: grid; gap: 8px; }
+.v050 .scene-track span { padding: 10px 12px; border: 1px solid #c8def8; background: #fff; border-radius: 10px; }
+.v050 .scene-track i { font-style: normal; color: var(--accent); }
+.scene-phone { border:2px solid #a6cafa; border-radius:20px; padding:16px 12px; display:grid; gap:10px; width:190px; max-width:100%; align-self:center; background:white; }
+@media(max-width:1000px) { .v050 .release-card--crew-hub { grid-column: span 2; } }
+@media(max-width:640px) { .v050 .release-card--crew-hub { grid-column: auto; } }
+
+
 .v040 { background: var(--bg); overflow-x: clip; }
 .v040 .release-card--stats,.v040 .release-card--budget { grid-column: span 3; display: grid; grid-template-columns: 1.5fr 1fr; column-gap: 40px; align-items: center; }
 .v040 .release-card--stats .release-scene,.v040 .release-card--budget .release-scene { grid-row:span 2; min-height:220px; }

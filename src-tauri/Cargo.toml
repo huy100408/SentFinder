@@ -53,3 +53,4 @@ mac-notification-sys = "0.6.15"
 
 [dev-dependencies]
 tempfile.workspace = true
+uuid.workspace = true

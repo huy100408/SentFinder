@@ -1,5 +1,19 @@
 /* Shell: layout, sidebar, header, shared primitives. Colours come only from tokens.css vars. */
 
+/* Keep application chrome from being selected by accidental drags. */
+.sf-shell, .lf-modal-backdrop {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.sf-shell :is(.fd-text, .fd-status-text, .fd-markdown, .fd-approval p, .ac-step-text, .ac-step-detail, .lf-bubble, .lf-digest-list, .lf-approvals li > span:first-child, input, textarea, [contenteditable]:not([contenteditable="false"]), pre, code),
+.lf-modal-backdrop :is(.rp-viewer p, .rp-steps, input, textarea, [contenteditable]:not([contenteditable="false"]), pre, code) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.sf-shell button, .lf-modal-backdrop button {
+  -webkit-user-select: none;
+  user-select: none;
+}
 /* ---------- Layout ---------- */
 .sf-shell {
   display: flex;
