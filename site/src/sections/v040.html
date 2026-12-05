@@ -1,94 +1,48 @@
-<section id="v040" class="sf-section sf-night v040" aria-labelledby="v040-title">
-  <div class="v040-bg" aria-hidden="true"><span class="v040-blob v040-blob--a"></span><span class="v040-blob v040-blob--b"></span></div>
-  <div class="sf-container v040-wrap">
-    <header class="nv-head">
-      <p class="sf-eyebrow" data-reveal>v0.4.0 · Insight and control</p>
-      <h2 class="sf-h2 nv-title" id="v040-title" data-reveal>Measure it, steer it, <span class="sf-grad-text">take it with you.</span></h2>
-      <p class="sf-lead" data-reveal>In v0.4.0: Statistics and budgets, scheduled work, notification approvals, run replays, file and clipboard transfer, and an iPhone companion. See <a href="#whatsnew">What's new</a> for the changelog.</p>
-    </header>
-
-    <div class="nv-grid v040-grid">
-      <article class="nv-card v040-card v040-card--stats" data-reveal>
-        <div class="v040-stats" data-stats aria-hidden="true">
-          <div class="v040-kpis"><span><b>Runs</b>128</span><span><b>Success</b>94%</span><span><b>Avg reply</b>38 s</span></div>
-          <div class="v040-bars"><i style="--h:42%"></i><i style="--h:58%"></i><i style="--h:36%"></i><i style="--h:71%"></i><i style="--h:64%"></i><i style="--h:88%"></i><i style="--h:52%"></i><i style="--h:76%"></i><i style="--h:94%"></i><i style="--h:68%"></i></div>
-          <p class="v040-sample">Sample data</p>
-        </div>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></span>
-        <h3>Statistics tab</h3>
-        <p>See daily charts for messages, runs, failures, tokens and cost, plus device status and top senders. The Today, 7-, 30- and 90-day views draw on synced workspace data and local activity. Prefer a terminal? <code>sentfinder stats &lt;dir&gt; --days 7 --json</code>.</p>
-      </article>
-
-      <article class="nv-card v040-card v040-card--cost" data-reveal>
-        <div class="v040-meter" aria-hidden="true">
-          <div class="v040-meter__row"><span>@claude-pc · today</span><span>72%</span></div>
-          <div class="v040-meter__bar"><i style="--w:72%"></i></div>
-          <div class="v040-meter__row v040-meter__row--s"><span>daily budget</span><span>sample</span></div>
-        </div>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9.5 9.8c0-1.1 1.1-1.8 2.5-1.8s2.5.7 2.5 1.8c0 2.4-5 1.2-5 3.7 0 1.1 1.1 1.8 2.5 1.8s2.5-.7 2.5-1.8"/></svg></span>
-        <h3>Cost &amp; token meter, with daily budgets</h3>
-        <p>See reported costs when available, or estimates based on an editable price list. Set a daily dollar or token budget per agent. When a new run would start and the limit has already been reached, the agent pauses until local midnight or until you raise the budget.</p>
-      </article>
-
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span>
-        <h3>Agent health dashboard</h3>
-        <p>Compare uptime, average time to first reply, success rate, failures, quota hits and model use for each agent.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>
-        <h3>Scheduled tasks</h3>
-        <p>Post a message or task on a recurring schedule using a preset or a five-field cron expression. Schedules use the target device's local time. If it was offline, only the latest missed slot can catch up, and only if it's less than an hour old.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span>
-        <h3>Steer a running agent</h3>
-        <p>Send a course correction mid-run. At the next step boundary SentFinder can resume the <em>same session</em> with your note (Hermes, Claude Code and Codex). If the session can't be resumed, the note goes into the queue. Workspace members can steer; remote pause and stop still require trust.</p>
-      </article>
-
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12l-3-3M20 16H8l3 3"/></svg></span>
-        <h3>Handoff on stall</h3>
-        <p>Set a rule per agent: after N minutes without progress (default 10) the run is stopped and the task goes to another agent, with the original request and the last 40 redacted steps. You can also hand a task off by hand, which needs trust like any stop.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg></span>
-        <h3>Approve or deny from a notification</h3>
-        <p><strong>Windows:</strong> the toast has Approve and Deny buttons. <strong>macOS:</strong> clicking the notification opens the approval, where you choose Approve or Deny. There are no inline buttons on Mac, because those need a signed app. A setting turns it off.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/></svg></span>
-        <h3>Run replay &amp; share</h3>
-        <p>Replay a recorded run step by step with play, pause and speed controls. Copy it as Markdown, save a <code>.md</code>, or share a redacted attachment that teammates can open in the replay viewer.</p>
-      </article>
-
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg></span>
-        <h3>File drop to an agent's machine</h3>
-        <p>Drop files or a folder (zipped) on an agent. They sync peer to peer and land in <code>inbox/&lt;agent&gt;/</code> in the workspace on the agent's computer, and the agent is told the path. A warning above 500 MB; anything over 4 GB is refused.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2M9 11h6M9 15h4"/></svg></span>
-        <h3>Shared clipboard</h3>
-        <p>Press <kbd>Ctrl/⌘</kbd> <kbd>Shift</kbd> <kbd>V</kbd> to send text or an image (up to 10 MB) to another device. It lands on that device's clipboard only if that device accepts clipboard from your devices, and only if it is under 2 minutes old.</p>
-      </article>
-      <article class="nv-card v040-card" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></span>
-        <h3>Lil Finder voice summaries</h3>
-        <p>Optional, off by default. Lil Finder writes up to two sentences about a finished run, or a daily summary at a time you pick (default 18:00), and reads it aloud. It needs your own Fish Audio key in Settings, and the text also appears as a note in the feed.</p>
-      </article>
-
-      <article class="nv-card v040-card v040-card--wide" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/></svg></span>
-        <h3>Workspace templates</h3>
-        <p>Export a workspace's agents, rules, pipelines, schedules, handoff rules and budgets as a <code>.sftemplate.json</code>. Start a new workspace from one (built in: Solo dev, Mac + PC crew, Review pipeline), or after joining, apply the workspace's setup to this device in one click. Only agents whose CLI is installed on that machine are set up.</p>
-      </article>
-      <article class="nv-card v040-card v040-card--wide" data-reveal>
-        <span class="nv-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg></span>
-        <h3>iPhone app, for sideloading</h3>
-        <p>Approve, deny, pause, resume, stop or steer from your phone, and read the feed and Statistics. It's an unsigned <code>.ipa</code> you install yourself, not an App Store app.</p>
-        <a class="sf-btn v040-more" href="#iphone">How the iPhone app works <span aria-hidden="true">→</span></a>
-      </article>
-    </div>
-  </div>
-</section>
+<section id="v040" class="sf-section v040" aria-labelledby="v040-title">
+<div class="sf-container"><header class="nv-head">
+<p class="sf-eyebrow" data-reveal>v0.4.0 · Insight and control</p>
+<h2 class="sf-h2 nv-title" id="v040-title" data-reveal>Less watching. More doing.</h2>
+<p class="sf-lead" data-reveal>Illustrative examples. <a href="#whatsnew">Explore the release notes →</a></p>
+</header><div class="release-grid"><article class="release-card release-card--stats" data-feature="stats" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-chart"><i data-cue="bar" style="--h:28%"></i><i data-cue="bar" style="--h:48%"></i><i data-cue="bar" style="--h:38%"></i><i data-cue="bar" style="--h:72%"></i><i data-cue="bar" style="--h:56%"></i><i data-cue="bar" style="--h:88%"></i><i data-cue="bar" style="--h:68%"></i><i data-cue="bar" style="--h:96%"></i></div><small>Illustrative chart · not live data</small></div>
+  <h3>See the bigger picture</h3><p class="release-caption">Explore daily runs, messages, tokens and cost in Statistics.</p>
+</article><article class="release-card release-card--budget" data-feature="budget" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-budget"><span>Daily budget</span><div class="scene-meter"><i data-cue="fill"></i></div><strong data-cue="notice">Limit reached · queue held</strong></div></div>
+  <h3>Set a limit, keep control</h3><p class="release-caption">Daily token or dollar limits pause new runs once reached.</p>
+</article><article class="release-card release-card--health" data-feature="health" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">@hermes <b>● online</b></span><span data-cue="row">@claude <b>● online</b></span><span data-cue="row">@codex <b>● online</b></span></div></div>
+  <h3>Check your crew’s pulse</h3><p class="release-caption">Compare uptime, reply speed, failures and model use per agent.</p>
+</article><article class="release-card release-card--stats-cli" data-feature="stats-cli" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><code data-cue="row">sentfinder stats &lt;dir&gt;</code><code data-cue="row">--days 7 --json</code><span data-cue="row">{ runs, tokens, cost }</span></div></div>
+  <h3>Your data, your terminal</h3><p class="release-caption">Read workspace statistics from the CLI as JSON.</p>
+</article><article class="release-card release-card--schedule" data-feature="schedule" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-calendar"><span data-cue="day">M</span><span data-cue="day">T</span><span data-cue="day">W</span><span data-cue="day">T</span><span data-cue="day">F</span></div><strong data-cue="notice">09:00 → task queued</strong></div>
+  <h3>Put routine work on repeat</h3><p class="release-caption">Schedule recurring work in the target device’s local time.</p>
+</article><article class="release-card release-card--steer" data-feature="steer" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-chat"><span data-cue="send">Focus on the tests</span><span data-cue="receive">→ Next step updated</span></div></div>
+  <h3>Change course, mid-run</h3><p class="release-caption">Send a correction for the next step, resuming the session where supported.</p>
+</article><article class="release-card release-card--handoff" data-feature="handoff" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="task">Stalled agent</span><i data-cue="transfer">→</i><span data-cue="receive">Trusted agent</span></div></div>
+  <h3>Keep the work moving</h3><p class="release-caption">Locally authorized stall rules hand work to a trusted agent on a specific device.</p>
+</article><article class="release-card release-card--notification" data-feature="notification" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-log"><span data-cue="row">SentFinder · Approval needed</span><span data-cue="row">Review request <b>→</b></span></div></div>
+  <h3>Decisions within reach</h3><p class="release-caption">Approve from Windows notifications, or open the approval from a Mac notification.</p>
+</article><article class="release-card release-card--replay" data-feature="replay" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><b>▶</b><span class="scene-line" data-cue="line"></span><b data-cue="receive">✓</b></div><small>Receive → work → reply</small></div>
+  <h3>Revisit the run</h3><p class="release-caption">Play back recorded steps and share a redacted run.</p>
+</article><article class="release-card release-card--file" data-feature="file" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="transfer">report.md</span><i>→</i><span data-cue="receive">Agent inbox ✓</span></div></div>
+  <h3>Drop it onto their machine</h3><p class="release-caption">Send files peer to peer, with larger transfers requiring a compatible connected route.</p>
+</article><article class="release-card release-card--clipboard" data-feature="clipboard" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="send">Copy</span><i data-cue="transfer">→</i><span data-cue="receive">Paste</span></div><small>Ctrl / ⌘ + Shift + V</small></div>
+  <h3>Copy here, paste there</h3><p class="release-caption">Send text or images to devices that explicitly accept your clipboard.</p>
+</article><article class="release-card release-card--voice" data-feature="voice" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-wave"><i data-cue="wave" style="--h:20%"></i><i data-cue="wave" style="--h:50%"></i><i data-cue="wave" style="--h:85%"></i><i data-cue="wave" style="--h:40%"></i><i data-cue="wave" style="--h:95%"></i><i data-cue="wave" style="--h:60%"></i><i data-cue="wave" style="--h:35%"></i><i data-cue="wave" style="--h:70%"></i><i data-cue="wave" style="--h:25%"></i></div></div>
+  <h3>Let Lil Finder read it out</h3><p class="release-caption">Optional voice summaries use your Fish Audio key and stay off by default.</p>
+</article><article class="release-card release-card--templates" data-feature="templates" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-track"><span data-cue="task">Template</span><i>→</i><span data-cue="receive">Your workspace</span></div></div>
+  <h3>Start with your crew’s setup</h3><p class="release-caption">Reuse workspace templates without automatically granting trust or starting agents.</p>
+</article><article class="release-card release-card--phone" data-feature="phone" data-reveal>
+  <div class="release-scene" data-scene><div class="scene-phone"><span data-cue="row">Crew activity</span><span data-cue="row">Request received ✓</span><span data-cue="row">Review approval →</span></div><a href="#iphone">Meet the iPhone companion →</a></div>
+  <h3>Take the controls with you</h3><p class="release-caption">Read activity and control trusted agents from a sideloaded, re-signed iPhone companion.</p>
+</article></div></div></section>

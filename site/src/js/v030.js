@@ -1,15 +1,25 @@
-/* ===== v030: live-log mock plays once when it scrolls into view ===== */
+/* Finite, scroll-triggered illustrative motion; all content works without animation. */
 (() => {
   SF.register("v030", ({ gsap, ScrollTrigger, reduced, el }) => {
-    if (!el || reduced) return;
-    const log = el.querySelector("[data-log]");
-    if (!log) return;
-    const steps = [...log.querySelectorAll("[data-step]")];
-    const extras = [...log.querySelectorAll(".v030-ctl span, .v030-ends li")];
-    gsap.set(steps, { opacity: 0, x: -14 });
-    const tl = gsap.timeline({ paused: true, defaults: { ease: "power3.out" } });
-    tl.to(steps, { opacity: 1, x: 0, duration: 0.55, stagger: 0.55, clearProps: "transform" }, 0.3)
-      .fromTo(extras, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.06, clearProps: "transform" }, 2.4);
-    ScrollTrigger.create({ trigger: log, start: "top 78%", once: true, onEnter: () => tl.play() });
+    if (!el) return;
+    const toggle = el.querySelector("[data-queue-toggle]");
+    if (toggle) toggle.addEventListener("click", () => {
+      const paused = toggle.getAttribute("aria-pressed") !== "true";
+      toggle.setAttribute("aria-pressed", String(paused));
+      toggle.textContent = paused ? "Resume queue demo" : "Pause queue demo";
+      el.querySelector("#v030-queue").classList.toggle("is-paused", paused);
+      el.querySelector("[data-queue-status]").textContent = paused ? "Demo queue paused · sync continues" : "Demo queue running";
+    });
+    if (reduced) return;
+    el.querySelectorAll("[data-scene]").forEach(scene => {
+      const tl = gsap.timeline({ paused: true, defaults: { duration: .65, ease: "power2.out" } });
+      scene.querySelectorAll("[data-cue]").forEach((cue, i) => {
+        const type = cue.dataset.cue;
+        const from = type === "bar" ? {scaleY: 0} : type === "fill" || type === "line" ? {scaleX: 0} : type === "wave" ? {scaleY:.2} : type === "turn" ? {rotation:-180,opacity:0} : {opacity:0, x: type === "transfer" ? -35 : 0, y: type === "transfer" ? 0 : 12};
+        tl.from(cue, {...from, duration: type === "fill" ? 1.8 : .65}, i * .16);
+      });
+      ScrollTrigger.create({ trigger:scene, start:"top 88%", once:true, onEnter:() => tl.play() });
+      scene.closest("article").addEventListener("pointerenter", () => { if (!tl.isActive()) tl.restart(); });
+    });
   });
 })();

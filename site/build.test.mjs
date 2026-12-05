@@ -19,6 +19,44 @@ function buildFixture(t, changelog) {
   return readFileSync(path.join(root, "site", "index.html"), "utf8");
 }
 
+const releaseSection = (html, id) => html.match(new RegExp(`<section id="${id}"[^>]*>[\\s\\S]*?<\\/section>`))?.[0] ?? "";
+
+for (const [id, features] of Object.entries({
+  v030: ["activity", "pause", "receipts", "stall", "pickup", "update"],
+  v040: ["stats", "budget", "health", "stats-cli", "schedule", "steer", "handoff", "notification", "replay", "file", "clipboard", "voice", "templates", "phone"],
+})) {
+  test(`${id} ships light, labeled illustrations and one short caption per feature`, (t) => {
+    const html = buildFixture(t, "# Changelog\n\n## 0.4.0 — Insight\n\n## 0.3.0 — Coordination\n");
+    const section = releaseSection(html, id);
+    assert.match(section, /Illustrative (?:sequence|examples)/);
+    assert.match(section, /href="#whatsnew"/);
+    assert.doesNotMatch(section, /sf-night|sf-window|<img\b/);
+    const css = readFileSync(path.join(here, "src", "css", `${id}.css`), "utf8");
+    assert.match(css, new RegExp(`\\.${id}\\s*\\{[^}]*background:[^}]*(?:#fff|var\\(--bg\\)|var\\(--surface\\))`));
+    assert.doesNotMatch(css, /var\(--night/);
+    const articles = [...section.matchAll(/<article\b[^>]*data-feature="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)];
+    assert.deepEqual(articles.map(([, feature]) => feature).sort(), [...features].sort());
+    for (const [, feature, article] of articles) {
+      assert.match(article, /<h[34]\b/);
+      assert.match(article, /data-scene\b/);
+      assert.match(article, /data-cue="[^"]+"/);
+      const captions = [...article.matchAll(/<p class="release-caption">([^]*?)<\/p>/g)];
+      assert.equal(captions.length, 1, feature);
+      const caption = captions[0][1].replace(/<[^>]+>/g, "");
+      assert.ok(caption.trim().split(/\s+/).length <= 27, feature);
+      assert.match(caption, /^[^.!?]+[.!?]$/);
+    }
+  });
+}
+
+test("the pause demo ships a keyboard-operable button and a named live output region", (t) => {
+  const section = releaseSection(buildFixture(t, "# Changelog\n"), "v030");
+  assert.match(section, /<button\b(?=[^>]*type="button")(?=[^>]*aria-controls="v030-queue")(?=[^>]*data-queue-toggle)[^>]*>Pause queue demo<\/button>/);
+  assert.match(section, /<[^>]+id="v030-queue"[^>]*>/);
+  assert.match(section, /<[^>]+role="status"[^>]*data-queue-status/);
+  assert.match(section, /does not control an agent/);
+});
+
 test("changelog entries are rendered without claiming unverified GitHub releases", (t) => {
   const html = buildFixture(t, `# Changelog
 
