@@ -209,6 +209,7 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+.fd-mention .sf-avatar { display: inline-flex; margin-inline-end: 0.3em; vertical-align: -0.15em; }
 
 .fd-reply {
   display: flex;

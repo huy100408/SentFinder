@@ -43,6 +43,11 @@ irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstal
 - **Multi-machine pipelines** with short `handoff.md` reports (token saver)
 - **Lil Finder catch-up** digest when you reopen a workspace
 
+## Voice and dictation
+
+- **Dictate offline:** Install [Handy](https://github.com/cjpais/Handy), choose an offline transcription model, and set its shortcut. Focus the Lil Finder chat box, use the Handy shortcut, and review the pasted draft before sending. SentFinder does not record or upload microphone audio.
+- **Read replies aloud:** In **App settings → Voice**, enter your Fish Audio API key and use the sample playback button. Each **Speak** click sends that reply’s text to Fish Audio. Playback is never automatic, and the key is stored on this device, outside the shared workspace. `FISH_API_KEY`, if set, takes precedence over the saved key.
+
 ## Cross-network pairing
 
 | Situation | How to join |

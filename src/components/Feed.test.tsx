@@ -21,6 +21,7 @@ describe("Feed cards", () => {
     const { container } = render(renderFeed([ev("a", "hi @hermes please look"), ev("b", "second", 1_700_000_030_000)]));
     expect(screen.getAllByText("user@Mac")).toHaveLength(1); // grouped: header only on the first
     expect(screen.getByText("@hermes").className).toContain("fd-mention");
+    expect(screen.getByText("@hermes").querySelector("img")?.getAttribute("src")).toBe("/agents/hermes.png");
     const cards = container.querySelectorAll("article.fd-card");
     expect(cards).toHaveLength(2);
     expect(cards[1].getAttribute("data-grouped")).toBe("true");

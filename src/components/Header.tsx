@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, GitBranch, ListChecks, Moon, Radio, Sun } from "lucide-react";
+import { Activity, GitBranch, ListChecks, Moon, Radio, Settings2, Sun } from "lucide-react";
 import * as api from "../lib/api";
 import { THEME_LABEL, toggleTheme, type ThemeName } from "../lib/theme";
 import type { WorkspaceFile, WorkspaceState } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 
-export type Panel = "rules" | "pipelines" | "finder" | "live" | "activity" | null;
+export type Panel = "rules" | "pipelines" | "finder" | "live" | "activity" | "settings" | null;
 
 /** Shared across all panel pills so the active highlight glides between them. */
 function PanelPill({ active, label, icon, onClick, keys, title, className = "", badge }: {
@@ -49,6 +49,7 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
         <PanelPill active={panel === "finder"} label="Lil Finder" className="sf-pill-finder" keys="Control+K Meta+K" title="Lil Finder (Ctrl/⌘ K)" onClick={() => onPanel("finder")}
           icon={<LilFinderMascot size={22} float={false} mood={thinking ? "working" : "idle"} />} />
         <ThemeToggleButton theme={theme} setTheme={setTheme} />
+        <button type="button" className="sf-pill" aria-label="App settings" title="Settings" aria-pressed={panel === "settings"} onClick={() => onPanel("settings")}><Settings2 size={15} aria-hidden /></button>
       </nav>
     </header>
   );

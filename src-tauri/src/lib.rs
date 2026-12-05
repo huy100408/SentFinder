@@ -132,6 +132,25 @@ async fn get_lil_finder_digest(st: State<'_, App>, workspace_id: String) -> Res<
 }
 
 #[tauri::command]
+async fn get_voice_settings() -> Res<sentfinder_core::voice::VoiceSettings> {
+    tokio::task::spawn_blocking(sentfinder_core::voice::get_settings)
+        .await.map_err(|_| "Could not read Voice settings.".to_owned())?.map_err(err)
+}
+
+#[tauri::command]
+async fn set_voice_key(key: Option<String>) -> Res<sentfinder_core::voice::VoiceSettings> {
+    tokio::task::spawn_blocking(move || sentfinder_core::voice::set_key(key))
+        .await.map_err(|_| "Could not save Voice settings.".to_owned())?.map_err(err)
+}
+
+#[tauri::command]
+async fn speak_finder_reply(text: String) -> Res<tauri::ipc::Response> {
+    tokio::task::spawn_blocking(move || sentfinder_core::voice::speak(&text))
+        .await.map_err(|_| "Could not generate speech.".to_owned())?
+        .map(tauri::ipc::Response::new).map_err(err)
+}
+
+#[tauri::command]
 async fn get_llm_settings(st: State<'_, App>) -> Res<LlmSettings> {
     st.0.get_llm_settings().await.map_err(err)
 }
@@ -568,6 +587,9 @@ pub fn run() {
             get_lil_finder_digest,
             get_llm_settings,
             save_llm_settings,
+            get_voice_settings,
+            set_voice_key,
+            speak_finder_reply,
             lil_finder_summarize,
             lil_finder_chat,
             lil_finder_dispatch,

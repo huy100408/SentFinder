@@ -45,7 +45,7 @@ const EventBody = memo(function EventBody({ text }: { text: string }) {
   return <div className="fd-text">{parts.map((part, index) => {
     if ("block" in part) return <LogBlock key={index} block={part.block} />;
     const prose = trimBlankEdges(part.text);
-    return prose ? <p key={index}>{mentionParts(prose).map(({ value, mention }, j) => mention ? <mark key={j} className="fd-mention">{value}</mark> : value)}</p> : null;
+    return prose ? <p key={index}>{mentionParts(prose).map(({ value, mention }, j) => mention ? <mark key={j} className="fd-mention"><AgentAvatar handle={value} size={15} inline />{value}</mark> : value)}</p> : null;
   })}</div>;
 });
 

@@ -1,34 +1,5 @@
 import type { AgentStatus, Platform } from "../lib/types";
 
-function HermesSvg({ size }: { size: number }) {
-  return (
-    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
-      <circle cx="16" cy="16" r="15" fill="#6d28d9" />
-      <path d="M8 20c2-8 14-8 16 0" fill="#fbbf24" />
-      <circle cx="12" cy="13" r="2" fill="#fff" />
-      <circle cx="20" cy="13" r="2" fill="#fff" />
-    </svg>
-  );
-}
-function CodexSvg({ size }: { size: number }) {
-  return (
-    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
-      <rect x="2" y="2" width="28" height="28" rx="8" fill="#111827" />
-      <text x="16" y="21" textAnchor="middle" fontSize="12" fill="#34d399" fontFamily="monospace">
-        {">_"}
-      </text>
-    </svg>
-  );
-}
-function ClaudeSvg({ size }: { size: number }) {
-  return (
-    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
-      <circle cx="16" cy="16" r="15" fill="#d97706" />
-      <path d="M10 20 L16 8 L22 20 Z" fill="#fff" />
-    </svg>
-  );
-}
-
 export function DeviceIcon({ platform }: { platform: Platform }) {
   if (platform === "macos") {
     return (
@@ -69,19 +40,22 @@ export function DeviceIcon({ platform }: { platform: Platform }) {
   );
 }
 
-export function AgentAvatar({ handle, status, size = 28 }: { handle: string; status?: AgentStatus; size?: number }) {
+export function AgentAvatar({ handle, status, size = 28, inline = false }: { handle: string; status?: AgentStatus; size?: number; inline?: boolean }) {
   const h = handle.replace(/^@/, "").toLowerCase();
-  const family = h.split("-")[0];
+  const family = h.split(/[-_]/)[0];
   const icon =
-    family === "hermes" ? <HermesSvg size={size} /> : family === "codex" ? <CodexSvg size={size} /> : family === "claude" ? <ClaudeSvg size={size} /> : (
-      <div className="sf-avatar-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }}>{h.slice(0, 1).toUpperCase()}</div>
+    family === "hermes" || family === "codex" || family === "claude"
+      ? <img src={`/agents/${family}.png`} alt="" width={size} height={size} style={{ borderRadius: "24%", objectFit: "contain" }} />
+      : (
+      <span className="sf-avatar-initial" style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }}>{h.slice(0, 1).toUpperCase()}</span>
     );
+  const Wrapper = inline ? "span" : "div";
   return (
-    <div className="sf-avatar" data-status={status} style={{ width: size, height: size }} title={`${h}${status ? ` · ${status.replaceAll("_", " ")}` : ""}`}>
+    <Wrapper className="sf-avatar" data-status={status} style={{ width: size, height: size }} title={`${h}${status ? ` · ${status.replaceAll("_", " ")}` : ""}`}>
       {icon}
       {status === "idle" && <span className="sf-dot sf-dot-ok" aria-label="Online" />}
       {status === "working" && <span className="sf-dot sf-dot-sky sf-dot-pulse" aria-label="Working" />}
       {status === "awaiting_approval" && <span className="sf-dot sf-dot-warn sf-dot-pulse" aria-label="Awaiting approval" />}
-    </div>
+    </Wrapper>
   );
 }

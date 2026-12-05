@@ -6,6 +6,8 @@ import * as api from "../lib/api";
 import type { Assignment, ChatMessage, LilFinderSummary, LlmSettings } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 import { AssignmentCards } from "./AssignmentCards";
+import { FinderModelSettings } from "./FinderModelSettings";
+import { VoiceButton } from "./VoiceButton";
 
 type Exchange = ChatMessage & { id: string; assignments?: Assignment[]; dispatched?: number };
 export type FinderTab = "catchup" | "chat" | "settings";
@@ -109,6 +111,7 @@ export function LilFinderPanel({ workspaceId, onClose, onThinking, notify, initi
           {history.map((entry) => <motion.div key={entry.id} className={`lf-turn lf-turn-${entry.role}`} initial={{ opacity: 0, y: 10, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={SPRING}>
             <p className="lf-label">{entry.role === "user" ? "You" : "Lil Finder"}</p>
             <div className="lf-bubble">{entry.role === "assistant" ? <div className="lf-markdown"><Markdown>{entry.content}</Markdown></div> : <p className="lf-chat-text">{entry.content}</p>}</div>
+            {entry.role === "assistant" && !!entry.content.trim() && <VoiceButton text={entry.content} generate={api.speakFinderReply} />}
             {!!entry.assignments?.length && <AssignmentCards assignments={entry.assignments} dispatched={entry.dispatched} onDispatch={async (items) => {
               const tasks = await api.lilFinderDispatch(workspaceId, items);
               if (!tasks.length) throw new Error("No tasks were created.");
@@ -120,7 +123,7 @@ export function LilFinderPanel({ workspaceId, onClose, onThinking, notify, initi
           {settings && !settings.has_key && <p className="lf-note">Chat needs an API key. <button type="button" className="lf-link" onClick={() => setTab("settings")}>Open settings</button></p>}
           <div ref={chatTail} />
         </>}
-        {tab === "settings" && <Settings value={settings} onSaved={(s) => { setSettings(s); notify("AI settings saved."); }} />}
+        {tab === "settings" && <FinderModelSettings value={settings} onSaved={(s) => { setSettings(s); notify("AI settings saved."); }} />}
         {failure?.tab === tab && <p className="lf-error" role="alert">{failure.text}</p>}
       </motion.div></AnimatePresence>
     </div>
@@ -129,26 +132,4 @@ export function LilFinderPanel({ workspaceId, onClose, onThinking, notify, initi
       <button type="submit" className="lf-send-round" aria-label="Send to Lil Finder" disabled={!message.trim() || Boolean(busy)}><ArrowUp size={17} /></button>
     </form>}
   </motion.aside>;
-}
-
-function Settings({ value, onSaved }: { value: LlmSettings | null; onSaved: (s: LlmSettings) => void }) {
-  const [base, setBase] = useState(value?.base_url ?? "");
-  const [model, setModel] = useState(value?.model ?? "");
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => { if (value) { setBase(value.base_url); setModel(value.model); } }, [value]);
-  return <form className="lf-form" onSubmit={async (e) => {
-    e.preventDefault(); setBusy(true); setError("");
-    try { const next = await api.saveLlmSettings(base.trim(), model.trim(), key.trim() || null); setKey(""); onSaved(next); }
-    catch { setError("Could not save settings. Verify the base URL and model."); }
-    finally { setBusy(false); }
-  }}>
-    <p className="lf-note">Use an OpenAI-compatible endpoint. {value?.source === "env" && "Environment settings take precedence over saved settings."}</p>
-    <label>Base URL<input className="lf-input" type="url" required placeholder="https://tokenharbor.ai/v1" value={base} onChange={(e) => setBase(e.target.value)} /></label>
-    <label>Model<input className="lf-input" required placeholder="deepseek-v4.1-flash:free" value={model} onChange={(e) => setModel(e.target.value)} /></label>
-    <label>API key <small>{value?.has_key ? "Key is set" : value ? "No key set" : "Key status unavailable"}</small><input className="lf-input" autoComplete="new-password" type="password" value={key} placeholder={value?.has_key ? "Leave blank to keep existing key" : "Enter API key"} onChange={(e) => setKey(e.target.value)} /></label>
-    <button type="submit" className="lf-btn lf-btn-primary" disabled={busy}>{busy ? "Saving…" : "Save settings"}</button>
-    {error && <p role="alert" className="lf-error">{error}</p>}
-  </form>;
 }

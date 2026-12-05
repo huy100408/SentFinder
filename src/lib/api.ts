@@ -218,6 +218,11 @@ export async function notifyApproval(title: string, body: string): Promise<void>
   if (granted) sendNotification({ title, body });
 }
 
+export interface VoiceSettings { has_key: boolean; from_environment: boolean; voice_id: string }
+export function getVoiceSettings(): Promise<VoiceSettings> { return invoke("get_voice_settings"); }
+export function setVoiceKey(key: string | null): Promise<VoiceSettings> { return invoke("set_voice_key", { key }); }
+export function speakFinderReply(text: string): Promise<ArrayBuffer> { return invoke("speak_finder_reply", { text }); }
+
 export function getLlmSettings(): Promise<LlmSettings> {
   return invoke("get_llm_settings");
 }

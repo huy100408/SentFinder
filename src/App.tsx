@@ -11,6 +11,7 @@ import { Header, type Panel } from "./components/Header";
 import { LilFinderDock } from "./components/LilFinderBuddy";
 import { StartupScreen } from "./components/StartupScreen";
 import { ActivityPanel, ActivityStrip } from "./components/ActivityPanel";
+import { AppSettings } from "./components/AppSettings";
 import { AutopilotSettings } from "./components/AutopilotSettings";
 import { isActive, normalizeHandle, presetFor, useActivity, useAutopilots } from "./lib/services";
 import { Composer } from "./components/Composer";
@@ -208,6 +209,7 @@ function MainApp() {
         </div>
         <Suspense fallback={null}><AnimatePresence initial={false} mode="wait">
           {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
+          {panel === "settings" && <AppSettings theme={theme} setTheme={setTheme} onClose={() => setPanel(null)} openAgents={() => setAutopilotOpen({ prefill: null })} notify={notify} />}
           {panel === "activity" && <ActivityPanel key={`activity-${id}`} activity={activity} onClose={() => setPanel(null)} onOpenEvent={(eid) => setHighlight(eid)} />}
           {panel === "live" && <LiveScreens key={`live-${id}`} workspaceId={id} deviceId={state.this_device_id} onClose={() => setPanel(null)} notify={notify} />}
         </AnimatePresence></Suspense>
