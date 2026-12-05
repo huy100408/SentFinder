@@ -356,3 +356,21 @@ export async function listenStartup(cb: (status: StartupStatus) => void): Promis
   const { listen } = await import("@tauri-apps/api/event");
   return listen("sf://startup", (e) => cb(e.payload as StartupStatus));
 }
+
+/** A newer SentFinder release: version and its release notes ("what this update does"). */
+export interface UpdateInfo { current_version: string; version: string; notes: string; date: string | null }
+export interface UpdateProgress { phase: "downloading" | "installing" | "restarting"; downloaded: number; total: number | null }
+
+export async function checkUpdate(): Promise<UpdateInfo | null> {
+  if (!isTauri()) return null;
+  return invoke<UpdateInfo | null>("check_update");
+}
+/** Downloads, verifies, installs and relaunches SentFinder (resolves only if it fails to restart). */
+export async function installUpdate(): Promise<void> {
+  await invoke("install_update");
+}
+export async function listenUpdateProgress(cb: (p: UpdateProgress) => void): Promise<Unlisten> {
+  if (!isTauri()) return NOOP;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("sf://update-progress", (e) => cb(e.payload as UpdateProgress));
+}

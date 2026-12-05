@@ -189,7 +189,22 @@ fn pid_alive_impl(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else { return false };
     // SAFETY: signal 0 only checks that the process exists.
     let r = unsafe { kill(pid, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
+    (r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)) && !(cfg!(target_os = "linux") && is_zombie(pid as u32))
+}
+
+/// An exited process whose parent has not reaped it yet still answers `kill(pid, 0)`; it is gone
+/// for every practical purpose. Linux: `/proc/<pid>/stat` state `Z`; elsewhere `ps -o stat=`.
+#[cfg(unix)]
+fn is_zombie(pid: u32) -> bool {
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // "pid (comm) S ..." — comm may contain spaces/parens, so take the field after the last ')'.
+        return stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()) == Some("Z");
+    }
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim_start().starts_with('Z'))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -238,6 +253,10 @@ pub fn terminate_pid(pid: u32) -> Result<()> {
 pub fn wait_dead(pid: u32, timeout: Duration) -> bool {
     let start = Instant::now();
     while pid_alive(pid) {
+        #[cfg(unix)]
+        if is_zombie(pid) {
+            return true;
+        }
         if start.elapsed() >= timeout {
             return false;
         }

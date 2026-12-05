@@ -1161,7 +1161,7 @@ mod tests {
     #[test]
     fn path_merge_dedupes_and_keeps_login_first() {
         let sep = if cfg!(windows) { ';' } else { ':' };
-        let (a, b, c) = (r"C:\a", r"C:\b", r"C:\c");
+        let (a, b, c) = if cfg!(windows) { (r"C:\a", r"C:\b", r"C:\c") } else { ("/a", "/b", "/c") };
         let (login, cur) = (format!("{a}{sep}{b}"), format!("{b}{sep}{c}"));
         let merged = merge_paths(&login, &cur, &[]);
         let parts: Vec<_> = std::env::split_paths(&merged).collect();

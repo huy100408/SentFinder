@@ -41,6 +41,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 arboard = "3.7"
 png = "0.18"
+tauri-plugin-updater = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -9,6 +9,7 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import { Sidebar } from "./components/Sidebar";
 import { Header, type Panel } from "./components/Header";
 import { LilFinderDock } from "./components/LilFinderBuddy";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { StartupScreen } from "./components/StartupScreen";
 import { ActivityPanel, ActivityStrip } from "./components/ActivityPanel";
 import { AppSettings } from "./components/AppSettings";
@@ -191,6 +192,7 @@ function MainApp() {
       activity={activity} autopilots={pilots.autopilots} onToggleAutopilot={toggleAutopilot} onOpenAutopilot={() => setAutopilotOpen({ prefill: null })} onOpenActivity={() => setPanel("activity")} />
     <main className="sf-main">
       <Header state={state} theme={theme} setTheme={setTheme} panel={panel} onPanel={toggle} onSecurity={setWorkspace} onError={notify} thinking={thinking} activeAgents={activity.filter(isActive).length} />
+      <UpdateBanner notify={notify} />
       <div className="sf-main-content">
         <div className="sf-channel">
           <div className="sf-ambient" aria-hidden><i /><i /><i /></div>

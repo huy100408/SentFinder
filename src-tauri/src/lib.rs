@@ -3,6 +3,8 @@
 mod permissions;
 mod runtime;
 mod services;
+#[cfg(desktop)]
+mod updates;
 
 use permissions::Permission;
 use runtime::{ClipboardPayload, Manager, SyncStatus, WorkspaceState, WorkspaceSummary};
@@ -463,6 +465,42 @@ fn shutdown_services(app: &AppHandle) {
     });
 }
 
+/// Is a newer SentFinder published? `null` when up to date (or on mobile).
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Res<Option<serde_json::Value>> {
+    #[cfg(desktop)]
+    {
+        let info = updates::check(&app).await?;
+        Ok(info.map(|i| serde_json::to_value(i).unwrap_or_default()))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Ok(None)
+    }
+}
+
+/// Download, verify and install the update, then relaunch. Progress: `sf://update-progress`.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Res<()> {
+    #[cfg(desktop)]
+    {
+        let h = app.clone();
+        let shutdown = async move {
+            let (Some(m), Some(s)) = (h.try_state::<App>(), h.try_state::<Svc>()) else { return };
+            let (m, s) = (m.0.clone(), s.0.clone());
+            s.shutdown().await;
+            m.shutdown().await;
+        };
+        updates::install(&app, shutdown).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Updates are installed from the iPhone app file".into())
+    }
+}
+
 #[tauri::command]
 fn hide_quick_drop(app: AppHandle) -> Res<()> {
     if let Some(w) = app.get_webview_window("quickdrop") {
@@ -524,6 +562,10 @@ pub fn run() {
     }
 
     builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init());
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
 
     #[cfg(desktop)]
     {
@@ -665,6 +707,8 @@ pub fn run() {
             local_device_id,
             remove_autopilot,
             restart_app,
+            check_update,
+            install_update,
             take_over,
             startup_status,
             run_startup,

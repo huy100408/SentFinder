@@ -39,13 +39,19 @@ jobs:
       - name: Build macOS DMG and CLI binaries
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          npm run tauri -- build --target universal-apple-darwin --bundles dmg ${SF_ICON_CONFIG:+--config "$SF_ICON_CONFIG"}
+          npm run tauri -- build --target universal-apple-darwin --bundles app,dmg ${SF_ICON_CONFIG:+--config "$SF_ICON_CONFIG"}
           mkdir -p release-assets
           dmgs=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
           test "${#dmgs[@]}" -eq 1
           cp "${dmgs[0]}" release-assets/SentFinder-macos-universal.dmg
+          # In-app updater bundle (signed by the updater key).
+          cp target/universal-apple-darwin/release/bundle/macos/SentFinder.app.tar.gz release-assets/SentFinder-macos-universal.app.tar.gz
+          cp target/universal-apple-darwin/release/bundle/macos/SentFinder.app.tar.gz.sig release-assets/SentFinder-macos-universal.app.tar.gz.sig
           for arch in arm64 x64; do
             case "$arch" in
               arm64) target=aarch64-apple-darwin ;;
@@ -60,6 +66,9 @@ jobs:
       - name: Build Windows NSIS installer and CLI binary
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           rustup target add x86_64-pc-windows-msvc
           printf '%s\n' '{"bundle":{"windows":{"nsis":{"installMode":"currentUser"}}}}' > "${RUNNER_TEMP}/sentfinder-release.json"
@@ -69,6 +78,7 @@ jobs:
           installers=(target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe)
           test "${#installers[@]}" -eq 1
           cp "${installers[0]}" release-assets/SentFinder-windows-x64-setup.exe
+          cp "${installers[0]}.sig" release-assets/SentFinder-windows-x64-setup.exe.sig
           cp target/x86_64-pc-windows-msvc/release/sentfinder.exe release-assets/sentfinder-windows-x64.exe
           cd release-assets
           for asset in *; do sha256sum "$asset" > "$asset.sha256"; done
@@ -90,6 +100,9 @@ jobs:
     needs: desktop
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
       - uses: actions/download-artifact@v4
         with:
           pattern: sentfinder-*
@@ -104,10 +117,23 @@ jobs:
         run: |
           cd release-assets
           assets=()
-          for asset in SentFinder-macos-universal.dmg SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe; do
+          for asset in SentFinder-macos-universal.dmg SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe SentFinder-macos-universal.app.tar.gz; do
             sha256sum -c "$asset.sha256"
             assets+=("$asset" "$asset.sha256")
           done
+          # Updater manifest: release notes = this version's CHANGELOG section.
+          version="${RELEASE_TAG#v}"
+          notes=$(awk -v v="$version" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / && f {exit} f' ../src/CHANGELOG.md)
+          base="https://github.com/${GH_REPO}/releases/download/${RELEASE_TAG}"
+          jq -n --arg v "$version" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg mac_url "$base/SentFinder-macos-universal.app.tar.gz" --rawfile mac_sig SentFinder-macos-universal.app.tar.gz.sig \
+            --arg win_url "$base/SentFinder-windows-x64-setup.exe" --rawfile win_sig SentFinder-windows-x64-setup.exe.sig \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {
+               "darwin-aarch64": {url: $mac_url, signature: $mac_sig},
+               "darwin-x86_64": {url: $mac_url, signature: $mac_sig},
+               "windows-x86_64": {url: $win_url, signature: $win_sig}}}' > latest.json
+          jq -e '.platforms["windows-x86_64"].signature | length > 50' latest.json
+          assets+=(latest.json SentFinder-macos-universal.app.tar.gz.sig SentFinder-windows-x64-setup.exe.sig)
           if gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
             gh release edit "$RELEASE_TAG" --draft=false

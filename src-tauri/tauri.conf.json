@@ -49,6 +49,18 @@
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdBRkI5NENBMUM2OUREOUIKUldTYjNXa2N5cFQ3ZW1PbUM4VE9Uem1WSjJoWFgzeFZzQnJrQ3Y5TTVZQlVyNmVjRlJSNFpQU1oK",
+      "endpoints": [
+        "https://github.com/huy100408/SentFinder/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

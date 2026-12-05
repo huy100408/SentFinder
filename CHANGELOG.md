@@ -34,8 +34,13 @@ and no screenshots or downloads unless requested. Per-agent model and timeout in
 **Resume**; settings for model, timeout, trusted controllers and run history; receipts show as compact
 chips in the feed.
 
+**In-app updates.** SentFinder checks GitHub Releases, shows what the new version does, and
+**Update & restart** downloads it, verifies its signature, installs it and reopens the app — no
+installer command needed. (This is the last version you install by hand.)
+
 **Fixes.** The startup screen now detects a permission as soon as it is switched on in System Settings
-and offers a one-click restart when macOS needs one (Screen Recording).
+and offers a one-click restart when macOS needs one (Screen Recording). Process take-over no longer
+waits on already-exited processes on Linux.
 
 Compatible with 0.2.x peers: new fields are optional and old commands, tools and files are unchanged.
 

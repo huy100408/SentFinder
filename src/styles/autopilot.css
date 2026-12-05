@@ -104,3 +104,21 @@
 @media (prefers-reduced-motion: reduce) {
   .ac-steps { scroll-behavior: auto; }
 }
+
+/* In-app update banner */
+.sf-update { display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 8px 10px 8px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent, #0A84FF) 10%, var(--surface, #fff)); border: 1px solid color-mix(in srgb, var(--accent, #0A84FF) 28%, transparent);
+  color: var(--ink, #0b1b33); font-size: 13px; }
+.sf-update-icon { color: var(--accent, #0A84FF); flex: none; }
+.sf-update-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sf-update-text small { color: var(--muted, #5b6b82); }
+.sf-update-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.sf-update-bar { flex: 0 0 160px; height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--accent, #0A84FF) 15%, transparent); overflow: hidden; }
+.sf-update-bar i { display: block; height: 100%; background: var(--accent, #0A84FF); border-radius: inherit; transition: width .3s ease; }
+.sf-update-notes { font-size: 13.5px; line-height: 1.55; max-height: 50vh; overflow: auto; overflow-wrap: anywhere; }
+.sf-update-notes h4 { margin: 12px 0 4px; font-size: 14px; }
+.sf-update-notes p { margin: 6px 0; }
+.sf-update-notes ul { margin: 4px 0 8px; padding-left: 18px; list-style: disc; }
+.sf-update-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.sf-update-fine { margin-top: 8px; font-size: 12px; color: var(--muted, #5b6b82); }
+.sf-update .sf-update-small { padding: 4px 10px; font-size: 12.5px; min-height: 0; }
