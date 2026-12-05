@@ -102,14 +102,27 @@ describe("StartupScreen", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
-  it("Continue without lets the app open and remembers the choice", async () => {
+  it("waits for the first permission result even if startup is already ready", async () => {
+    state.status = { phase: "ready", checks: [] };
+    let report!: (permissions: Permission[]) => void;
+    vi.mocked(api.getPermissions).mockImplementationOnce(() => new Promise((resolve) => { report = resolve; }));
+    const onDone = vi.fn();
+    render(<StartupScreen onDone={onDone} minMs={0} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => report([screenPerm]));
+    expect(screen.getByRole("button", { name: "Grant Screen Recording" })).toBeTruthy();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh choice to continue without missing permissions", async () => {
     state.status = { phase: "ready", checks: [] };
     state.perms = [screenPerm];
+    localStorage.setItem("sf.skippedPermissions", "screen_recording");
     const onDone = vi.fn();
     render(<StartupScreen onDone={onDone} minMs={10} />);
     fireEvent.click(await screen.findByRole("button", { name: "Continue without" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
-    expect(localStorage.getItem("sf.skippedPermissions")).toContain("screen_recording");
   });
 
   it("toggles launch at login", async () => {

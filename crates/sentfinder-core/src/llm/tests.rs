@@ -6,6 +6,7 @@ fn config_precedence_and_key_only_defaults() {
         base_url: Some("https://file.example/v1".into()),
         model: Some("file-model".into()),
         api_key: Some("file-test-key".into()),
+        fallback_model: None,
     };
     let (config, settings) = resolve(
         PartialConfig {
@@ -40,7 +41,7 @@ fn config_precedence_and_key_only_defaults() {
             .as_object()
             .unwrap()
             .len(),
-        4
+        5
     );
     let (config, settings) = resolve(PartialConfig::default(), PartialConfig::default());
     assert!(config.is_none());
@@ -70,6 +71,7 @@ fn saves_locally_and_keeps_key_without_copying_env_credentials() {
         "http://localhost:8080/v1",
         "model-a",
         None,
+        None,
     )
     .unwrap();
     assert_eq!(saved.source, SettingsSource::Env);
@@ -80,6 +82,7 @@ fn saves_locally_and_keeps_key_without_copying_env_credentials() {
         DEFAULT_BASE_URL,
         "model-b",
         Some("file-test-key".into()),
+        Some("backup".into()),
     )
     .unwrap();
     let saved = save_settings_at(
@@ -87,6 +90,7 @@ fn saves_locally_and_keeps_key_without_copying_env_credentials() {
         PartialConfig::default(),
         DEFAULT_BASE_URL,
         "model-c",
+        None,
         None,
     )
     .unwrap();

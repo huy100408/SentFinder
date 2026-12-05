@@ -209,6 +209,7 @@ fn fallback_obeys_seen_cursor_and_keeps_current_tasks() {
     assert!(reply.text.contains("Review"));
     assert!(!reply.text.contains("old note"));
     let bad_provider = LlmConfig {
+        fallback_model: None,
         base_url: "invalid URL".into(),
         model: "example-model".into(),
         api_key: "fixture-key".into(),

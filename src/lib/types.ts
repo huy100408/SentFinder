@@ -266,7 +266,7 @@ export const CONNECTION_LABEL: Record<ConnectionMode, string> = {
   offline: "Offline",
 };
 
-export interface LlmSettings { base_url: string; model: string; has_key: boolean; source: "env" | "file" | "none" }
+export interface LlmSettings { base_url: string; model: string; fallback_model?: string | null; has_key: boolean; source: "env" | "file" | "none" }
 export interface LilFinderSummary { text: string; used_llm: boolean }
 export interface ChatMessage { role: "user" | "assistant"; content: string }
 export interface Assignment { agent: string; device: string; title: string; details: string }

@@ -168,7 +168,8 @@ function MainApp() {
     const key = normalizeHandle(handle);
     const existing = pilots.autopilots.find((a) => normalizeHandle(a.agent) === key);
     const cli = presetFor(handle, pilots.clis);
-    const command = existing?.command ?? (cli?.found ? cli.preset : null);
+    if (existing?.external_pid != null) { setAutopilotOpen({ prefill: handle }); notify(`@${key} is already running outside SentFinder.`); return; }
+    const command = existing?.command.length ? existing.command : (cli?.found ? cli.preset : null);
     if (!command) { setAutopilotOpen({ prefill: handle }); notify(`Pick a command for @${key} to turn autopilot on.`); return; }
     try {
       await api.setAutopilot(wid, existing?.agent ?? key, command, enabled);

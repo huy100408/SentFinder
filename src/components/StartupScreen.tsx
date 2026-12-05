@@ -13,7 +13,6 @@ const GROUPS: { id: CheckGroup; label: string }[] = [
 ];
 
 const PERM_ICON: Record<PermissionId, LucideIcon> = { screen_recording: MonitorUp, accessibility: Accessibility, notifications: Bell };
-const SKIPPED_KEY = "sf.skippedPermissions";
 
 const spring = { type: "spring", stiffness: 520, damping: 26 } as const;
 
@@ -48,10 +47,6 @@ export function mcpCommandFor(check: Pick<StartupCheck, "id" | "label" | "detail
     : `sentfinder mcp /path/to/workspace --agent ${family}`;
 }
 
-function skippedSet(): Set<string> {
-  try { return new Set((localStorage.getItem(SKIPPED_KEY) ?? "").split(",").filter(Boolean)); } catch { return new Set(); }
-}
-
 export interface StartupScreenProps {
   onDone: () => void;
   /** Minimum time the screen stays up so it never flashes. */
@@ -63,11 +58,11 @@ export interface StartupScreenProps {
 export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: StartupScreenProps) {
   const reduce = useReducedMotion();
   const [status, setStatus] = useState<StartupStatus | null>(null);
-  const [perms, setPerms] = useState<Permission[]>([]);
+  const [perms, setPerms] = useState<Permission[] | null>(null);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [minElapsed, setMinElapsed] = useState(false);
   const [canSkip, setCanSkip] = useState(false);
-  const [skipped, setSkipped] = useState<Set<string>>(skippedSet);
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busyPerm, setBusyPerm] = useState<string | null>(null);
@@ -114,20 +109,22 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
     return () => { dead = true; clearInterval(t); window.removeEventListener("focus", load); };
   }, []);
 
-  const missing = perms.filter((p) => !p.granted);
+  const permissionsChecked = perms !== null;
+  const missing = (perms ?? []).filter((p) => !p.granted);
   const blocking = missing.filter((p) => p.required && !skipped.has(p.id));
   const ready = status?.phase === "ready";
 
   useEffect(() => {
-    if (ready && minElapsed && blocking.length === 0) finish();
-  }, [ready, minElapsed, blocking.length, finish]);
+    if (ready && minElapsed && permissionsChecked && blocking.length === 0) finish();
+  }, [ready, minElapsed, permissionsChecked, blocking.length, finish]);
 
-  const checks = useMemo(() => (status?.checks ?? []).filter((c) => !(c.group === "permissions" && perms.length > 0)), [status, perms.length]);
+  const checks = useMemo(() => (status?.checks ?? []).filter((c) => !(c.group === "permissions" && !!perms?.length)), [status, perms?.length]);
   const grouped = GROUPS.map((g) => ({ ...g, items: checks.filter((c) => c.group === g.id) })).filter((g) => g.items.length);
   const settled = checks.filter((c) => c.status !== "starting").length;
   const problems = checks.filter((c) => c.status === "error").length;
   const title = blocking.length ? "One more step" : ready ? (problems ? "SentFinder is up — with a few issues" : "Everything is running") : "Getting SentFinder ready";
-  const sub = blocking.length ? "Grant access so live sharing and notifications can work on this Mac."
+  const sub = blocking.length ? "Grant access or choose Continue without. After granting Screen Recording, quit and reopen SentFinder if macOS asks."
+    : !permissionsChecked ? "Checking system permissions…"
     : ready ? "Opening your crew…" : checks.length ? `${settled} of ${checks.length} checks done` : "Checking your services…";
 
   async function grant(p: Permission) {
@@ -141,7 +138,6 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
   }
   function continueWithout() {
     const next = new Set([...skipped, ...missing.map((p) => p.id)]);
-    try { localStorage.setItem(SKIPPED_KEY, [...next].join(",")); } catch { /* optional */ }
     setSkipped(next);
   }
   async function toggleAutostart() {
@@ -204,7 +200,7 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
             </div>
           )}
 
-          {perms.some((p) => p.granted) && (
+          {perms?.some((p) => p.granted) && (
             <ul className="sv-granted" aria-label="Granted permissions">
               {perms.filter((p) => p.granted).map((p) => <li key={p.id}><Check size={12} strokeWidth={3} aria-hidden /> {p.label} granted</li>)}
             </ul>
@@ -242,7 +238,7 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
             </label>
           )}
           <AnimatePresence>
-            {canSkip && (
+            {canSkip && blocking.length === 0 && (
               <motion.button type="button" className="sv-btn" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={finish}>Open anyway</motion.button>
             )}
           </AnimatePresence>

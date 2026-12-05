@@ -226,8 +226,8 @@ export function speakFinderReply(text: string): Promise<ArrayBuffer> { return in
 export function getLlmSettings(): Promise<LlmSettings> {
   return invoke("get_llm_settings");
 }
-export function saveLlmSettings(baseUrl: string, model: string, apiKey: string | null): Promise<LlmSettings> {
-  return invoke("save_llm_settings", { baseUrl, model, apiKey });
+export function saveLlmSettings(baseUrl: string, model: string, apiKey: string | null, fallbackModel?: string): Promise<LlmSettings> {
+  return invoke("save_llm_settings", { baseUrl, model, apiKey, fallbackModel });
 }
 export function lilFinderSummarize(workspaceId: string): Promise<LilFinderSummary> {
   return invoke("lil_finder_summarize", { workspaceId });

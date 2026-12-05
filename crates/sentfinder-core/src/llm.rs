@@ -20,6 +20,7 @@ pub struct LlmConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+    pub fallback_model: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -34,6 +35,7 @@ pub enum SettingsSource {
 pub struct LlmSettings {
     pub base_url: String,
     pub model: String,
+    pub fallback_model: Option<String>,
     pub has_key: bool,
     pub source: SettingsSource,
 }
@@ -66,6 +68,7 @@ struct PartialConfig {
     base_url: Option<String>,
     api_key: Option<String>,
     model: Option<String>,
+    fallback_model: Option<String>,
 }
 
 impl PartialConfig {
@@ -74,6 +77,7 @@ impl PartialConfig {
             base_url: env::var("SENTFINDER_LLM_BASE_URL").ok(),
             api_key: env::var("SENTFINDER_LLM_API_KEY").ok(),
             model: env::var("SENTFINDER_LLM_MODEL").ok(),
+            fallback_model: env::var("SENTFINDER_LLM_FALLBACK_MODEL").ok(),
         }
     }
 
@@ -85,6 +89,7 @@ impl PartialConfig {
             base_url: nonempty(self.base_url),
             api_key: nonempty(self.api_key),
             model: nonempty(self.model),
+            fallback_model: nonempty(self.fallback_model),
         }
     }
 }
@@ -118,7 +123,12 @@ fn resolve(env: PartialConfig, file: PartialConfig) -> (Option<LlmConfig>, LlmSe
         .model
         .or(file.model)
         .unwrap_or_else(|| DEFAULT_MODEL.into());
+    let fallback_model = env
+        .fallback_model
+        .or(file.fallback_model)
+        .filter(|backup| backup != &model);
     let settings = LlmSettings {
+        fallback_model: fallback_model.clone(),
         base_url: base_url.clone(),
         model: model.clone(),
         has_key: api_key.is_some(),
@@ -129,6 +139,7 @@ fn resolve(env: PartialConfig, file: PartialConfig) -> (Option<LlmConfig>, LlmSe
             base_url,
             api_key,
             model,
+            fallback_model,
         }),
         settings,
     )
@@ -146,12 +157,24 @@ pub fn get_settings() -> LlmSettings {
     load_settings().1
 }
 
-pub fn save_settings(base_url: &str, model: &str, api_key: Option<String>) -> Result<LlmSettings> {
+pub fn save_settings(
+    base_url: &str,
+    model: &str,
+    api_key: Option<String>,
+    fallback_model: Option<String>,
+) -> Result<LlmSettings> {
     let _guard = SAVE_LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("LLM settings lock unavailable"))?;
     let path = config_path().context("Could not find the user configuration directory")?;
-    save_settings_at(&path, PartialConfig::from_env(), base_url, model, api_key)
+    save_settings_at(
+        &path,
+        PartialConfig::from_env(),
+        base_url,
+        model,
+        api_key,
+        fallback_model,
+    )
 }
 
 fn save_settings_at(
@@ -160,6 +183,7 @@ fn save_settings_at(
     base_url: &str,
     model: &str,
     api_key: Option<String>,
+    fallback_model: Option<String>,
 ) -> Result<LlmSettings> {
     let base_url = base_url.trim();
     endpoint(base_url)?;
@@ -171,6 +195,7 @@ fn save_settings_at(
         base_url: Some(base_url.into()),
         model: Some(model.into()),
         api_key,
+        fallback_model,
     }
     .trimmed();
     persist(path, &file)?;
@@ -178,7 +203,8 @@ fn save_settings_at(
     ensure!(
         loaded.base_url == file.base_url
             && loaded.model == file.model
-            && loaded.api_key == file.api_key,
+            && loaded.api_key == file.api_key
+            && loaded.fallback_model == file.fallback_model,
         "Could not verify saved LLM settings"
     );
     Ok(resolve(env, loaded).1)
@@ -226,11 +252,34 @@ impl LlmConfig {
     }
 
     pub fn save(&self) -> Result<()> {
-        save_settings(&self.base_url, &self.model, Some(self.api_key.clone()))?;
+        save_settings(
+            &self.base_url,
+            &self.model,
+            Some(self.api_key.clone()),
+            self.fallback_model.clone(),
+        )?;
         Ok(())
     }
 
     pub fn complete(&self, messages: &[Message]) -> Result<String> {
+        match self.complete_with(&self.model, messages) {
+            Err(error) if error.is::<RateLimited>() => {
+                let backup = self
+                    .fallback_model
+                    .as_deref()
+                    .filter(|name| *name != self.model);
+                match backup {
+                    Some(model) => self
+                        .complete_with(model, messages)
+                        .context("Primary model was rate-limited and the backup model failed"),
+                    None => Err(error),
+                }
+            }
+            result => result,
+        }
+    }
+
+    fn complete_with(&self, model: &str, messages: &[Message]) -> Result<String> {
         #[derive(Serialize)]
         struct Request<'a> {
             model: &'a str,
@@ -261,7 +310,7 @@ impl LlmConfig {
             .post(url)
             .bearer_auth(&self.api_key)
             .json(&Request {
-                model: &self.model,
+                model,
                 messages,
                 stream: false,
             })
@@ -274,6 +323,9 @@ impl LlmConfig {
                 }
             })?;
         let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(RateLimited.into());
+        }
         ensure!(
             status.is_success(),
             "LLM provider returned HTTP {}",
@@ -294,6 +346,15 @@ impl LlmConfig {
         Ok(text)
     }
 }
+
+#[derive(Debug)]
+struct RateLimited;
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LLM provider rate limit or quota reached (HTTP 429)")
+    }
+}
+impl std::error::Error for RateLimited {}
 
 fn strip_think(text: &str) -> String {
     let lower = text.to_ascii_lowercase();

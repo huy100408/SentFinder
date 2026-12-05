@@ -636,8 +636,8 @@ impl Manager {
         Ok(tokio::task::spawn_blocking(llm::get_settings).await?)
     }
 
-    pub async fn save_llm_settings(&self, base_url: String, model: String, api_key: Option<String>) -> Result<LlmSettings> {
-        tokio::task::spawn_blocking(move || llm::save_settings(&base_url, &model, api_key)).await?
+    pub async fn save_llm_settings(&self, base_url: String, model: String, api_key: Option<String>, fallback_model: Option<String>) -> Result<LlmSettings> {
+        tokio::task::spawn_blocking(move || llm::save_settings(&base_url, &model, api_key, fallback_model)).await?
     }
 
     pub async fn lil_finder_summarize(&self, id: &str) -> Result<Summary> {

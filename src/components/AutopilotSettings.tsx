@@ -40,12 +40,14 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
   const [preset, setPreset] = useState<string>(CUSTOM);
   const [handle, setHandle] = useState("");
   const [command, setCommand] = useState("");
+  const [backup, setBackup] = useState("");
   const [enable, setEnable] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   function choose(id: string, nextHandle?: string) {
     setPreset(id);
+    setBackup("");
     const cli = clis.find((c) => c.id === id);
     setCommand(cli ? formatCommand(cli.preset) : "");
     if (nextHandle !== undefined) setHandle(nextHandle);
@@ -55,6 +57,7 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
   useEffect(() => {
     if (!open) return;
     setError("");
+    setBackup("");
     if (prefillAgent) {
       const cli = presetFor(prefillAgent, clis);
       setHandle(normalizeHandle(prefillAgent));
@@ -82,6 +85,14 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
     const argv = parseCommand(command);
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(agent)) { setError("Agent handle can use letters, numbers, - and _."); return; }
     if (!argv.length) { setError("Enter the command that runs the agent."); return; }
+    const model = backup.trim();
+    if (preset === "claude" && model) {
+      if (argv[0] !== "claude" || !argv.includes("-p") || argv.some((arg) => arg === "--fallback-model" || arg.startsWith("--fallback-model=")) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(model)) {
+        setError("Use the Claude preset with one valid backup model, or set --fallback-model in your command directly.");
+        return;
+      }
+      argv.push("--fallback-model", model);
+    }
     await run("add", () => api.setAutopilot(workspaceId, agent, argv, enable), `@${agent} autopilot ${enable ? "enabled" : "saved"}.`);
     setHandle(""); setCommand(""); setPreset(CUSTOM);
   }
@@ -139,6 +150,11 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
           <label className="ap-field"><span>Command</span>
             <input aria-label="Command" className="fd-input ap-input ap-mono" value={command} onChange={(e) => setCommand(e.target.value)} placeholder='hermes chat -Q -q' autoComplete="off" spellCheck={false} />
             <small>The wake-up prompt is appended as the last argument.</small></label>
+          {preset === "claude" && <label className="ap-field"><span>Backup model (optional)</span>
+            <input className="fd-input ap-input" value={backup} onChange={(e) => setBackup(e.target.value)} placeholder="e.g. haiku" />
+            <small>Claude retries within the same run when the provider supports failover. SentFinder never replays the task.</small>
+          </label>}
+          {preset === "hermes" && <p className="ap-hint">Hermes uses its configured fallback chain to retry quota failures within the same run.</p>}
           <label className="ap-enable"><input type="checkbox" className="sf-switch-input" role="switch" checked={enable} onChange={(e) => setEnable(e.target.checked)} /> Start it now and at every launch</label>
           {error && <p className="fd-error" role="alert">{error}</p>}
           <button type="submit" className="fd-primary ap-submit" disabled={busy === "add" || !api.isTauri()}><Plus size={15} aria-hidden /> {busy === "add" ? "Saving…" : "Save autopilot"}</button>

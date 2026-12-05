@@ -156,8 +156,8 @@ async fn get_llm_settings(st: State<'_, App>) -> Res<LlmSettings> {
 }
 
 #[tauri::command]
-async fn save_llm_settings(st: State<'_, App>, base_url: String, model: String, api_key: Option<String>) -> Res<LlmSettings> {
-    st.0.save_llm_settings(base_url, model, api_key).await.map_err(err)
+async fn save_llm_settings(st: State<'_, App>, base_url: String, model: String, api_key: Option<String>, fallback_model: Option<String>) -> Res<LlmSettings> {
+    st.0.save_llm_settings(base_url, model, api_key, fallback_model).await.map_err(err)
 }
 
 #[tauri::command]
