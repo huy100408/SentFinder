@@ -6,7 +6,7 @@ import {
   MessageSquare, Plug, Radio, ShieldCheck, Zap, type LucideIcon,
 } from "lucide-react";
 import * as api from "../lib/api";
-import { consecutive, feedAuthor, freshIds, isLiveAnnouncement, isOwnEvent, routeReplies, trimBlankEdges } from "../lib/feed";
+import { consecutive, feedAuthor, freshIds, isLiveAnnouncement, isOwnEvent, routeReplies, statusChip, trimBlankEdges } from "../lib/feed";
 import { mentionParts } from "../lib/mentions";
 import { splitLogBlocks } from "../lib/logdetect";
 import { useStickToBottom } from "../lib/useStickToBottom";
@@ -116,6 +116,14 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
           const grouped = !showDay && consecutive(previous, ev) && replies.get(previous.id)?.id === parent?.id;
           const next = events[i + 1];
           const continues = Boolean(next && day.format(next.ts) === date && consecutive(ev, next) && replies.get(next.id)?.id === parent?.id);
+          const chip = statusChip(ev);
+          if (chip) return <motion.div key={ev.id} className="fd-item fd-item-chip" initial={fresh.has(ev.id) && !reduce ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} transition={SPRING}>
+            {showDay && <div className="fd-day"><span>{date}</span></div>}
+            <div id={`event-${ev.id}`} className={`fd-status-chip ${highlightId === ev.id ? "fd-highlight" : ""}`} data-kind={ev.kind} data-tone={chip} title={ev.text}>
+              <span className="fd-status-text">{ev.text.trim()}</span>
+              <time dateTime={new Date(ev.ts).toISOString()}>{clock.format(ev.ts)}</time>
+            </div>
+          </motion.div>;
           const run = ev.pipeline_run_id ? runs.get(ev.pipeline_run_id) : undefined;
           const own = isOwnEvent(ev, agentHandles, state.this_device_id);
           const KindIcon = KIND_ICON[ev.kind];

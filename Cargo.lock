@@ -5618,7 +5618,7 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "sentfinder-app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5646,7 +5646,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5668,7 +5668,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -5685,7 +5685,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-live"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "image",
@@ -5699,7 +5699,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-net"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

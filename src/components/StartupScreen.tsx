@@ -113,17 +113,19 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
   const missing = (perms ?? []).filter((p) => !p.granted);
   const blocking = missing.filter((p) => p.required && !skipped.has(p.id));
   const ready = status?.phase === "ready";
+  const [restartLater, setRestartLater] = useState(false);
+  const restartPending = !restartLater && (perms ?? []).some((p) => p.granted && p.needs_restart);
 
   useEffect(() => {
-    if (ready && minElapsed && permissionsChecked && blocking.length === 0) finish();
-  }, [ready, minElapsed, permissionsChecked, blocking.length, finish]);
+    if (ready && minElapsed && permissionsChecked && blocking.length === 0 && !restartPending) finish();
+  }, [ready, minElapsed, permissionsChecked, blocking.length, restartPending, finish]);
 
   const checks = useMemo(() => (status?.checks ?? []).filter((c) => !(c.group === "permissions" && !!perms?.length)), [status, perms?.length]);
   const grouped = GROUPS.map((g) => ({ ...g, items: checks.filter((c) => c.group === g.id) })).filter((g) => g.items.length);
   const settled = checks.filter((c) => c.status !== "starting").length;
   const problems = checks.filter((c) => c.status === "error").length;
-  const title = blocking.length ? "One more step" : ready ? (problems ? "SentFinder is up — with a few issues" : "Everything is running") : "Getting SentFinder ready";
-  const sub = blocking.length ? "Grant access or choose Continue without. After granting Screen Recording, quit and reopen SentFinder if macOS asks."
+  const title = restartPending && !blocking.length ? "Permission granted — restart to finish" : blocking.length ? "One more step" : ready ? (problems ? "SentFinder is up — with a few issues" : "Everything is running") : "Getting SentFinder ready";
+  const sub = restartPending && !blocking.length ? "macOS applies Screen Recording after SentFinder restarts. It takes a second." : blocking.length ? "Grant access or choose Continue without. SentFinder notices as soon as you switch it on in System Settings."
     : !permissionsChecked ? "Checking system permissions…"
     : ready ? "Opening your crew…" : checks.length ? `${settled} of ${checks.length} checks done` : "Checking your services…";
 
@@ -132,6 +134,9 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
     try { await api.requestPermission(p.id); } catch { setNote(`Could not ask for ${p.label}. Use Open System Settings instead.`); }
     try { setPerms(await api.getPermissions()); } catch { /* next poll */ }
     setBusyPerm(null);
+  }
+  async function restart() {
+    try { await api.restartApp(); } catch { setNote("Could not restart. Quit and reopen SentFinder."); }
   }
   async function openSettings(p: Permission) {
     try { await api.openPermissionSettings(p.id); } catch { setNote("Could not open System Settings."); }
@@ -200,9 +205,21 @@ export function StartupScreen({ onDone, minMs = 900, skipAfterMs = 8000 }: Start
             </div>
           )}
 
+          {restartPending && !blocking.length && (
+            <div className="sv-perm-actions sv-restart" aria-label="Restart to apply permissions">
+              <button type="button" className="sv-btn sv-btn-primary" onClick={() => void restart()}>Restart SentFinder</button>
+              <button type="button" className="sv-btn" onClick={() => setRestartLater(true)}>Later</button>
+            </div>
+          )}
+
           {perms?.some((p) => p.granted) && (
             <ul className="sv-granted" aria-label="Granted permissions">
-              {perms.filter((p) => p.granted).map((p) => <li key={p.id}><Check size={12} strokeWidth={3} aria-hidden /> {p.label} granted</li>)}
+              {perms.filter((p) => p.granted).map((p) => (
+                <li key={p.id} data-restart={p.needs_restart ? "true" : undefined}>
+                  <Check size={12} strokeWidth={3} aria-hidden /> {p.label} granted
+                  {p.needs_restart && <> — restart to apply</>}
+                </li>
+              ))}
             </ul>
           )}
 

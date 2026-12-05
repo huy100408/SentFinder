@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import type { ActivityState, AgentActivity, AgentCli, AutopilotStatus } from "./types";
+import type { ActivityState, AgentActivity, AgentCli, AutopilotStatus, EndReason, RunRecord } from "./types";
 
 export const normalizeHandle = (handle: string): string => handle.replace(/^@/, "").trim().toLowerCase();
 
@@ -35,6 +35,27 @@ export function elapsedFor(a: AgentActivity, now: number): number {
   const end = isActive(a) ? now : (a.finished_ms ?? a.updated_ms);
   return end - a.started_ms;
 }
+
+/** Whole minutes (>= 1) since the last progress of a run that the backend flagged as stalled; null when not stalled. */
+export function stalledMinutes(a: Pick<AgentActivity, "stalled_since_ms" | "last_progress_ms" | "state">, now: number): number | null {
+  if (!ACTIVE_STATES.includes(a.state) || !a.stalled_since_ms) return null;
+  const from = a.last_progress_ms && a.last_progress_ms > 0 ? a.last_progress_ms : a.stalled_since_ms;
+  return Math.max(1, Math.floor((now - from) / 60_000));
+}
+
+export const END_REASON_LABEL: Record<EndReason, string> = {
+  completed: "Completed", failed: "Failed", interrupted: "Interrupted", timed_out: "Timed out", stopped: "Stopped", spawn_error: "Could not start",
+};
+
+/** One human line for how a run ended, e.g. `Stopped — by @hermes: too slow`. */
+export function endReasonText(reason: EndReason | null | undefined, detail?: string | null): string {
+  if (!reason) return "";
+  const d = (detail ?? "").trim();
+  return d ? `${END_REASON_LABEL[reason]} — ${d}` : END_REASON_LABEL[reason];
+}
+
+/** `0:05` for sub-hour runs, `1:02:05` otherwise (same shape as the live elapsed timer). */
+export const runDuration = (r: Pick<RunRecord, "started_ms" | "finished_ms">): string => formatElapsed(r.finished_ms - r.started_ms);
 
 /** Split a command line into argv, honouring single and double quotes. */
 export function parseCommand(input: string): string[] {

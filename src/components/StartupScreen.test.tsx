@@ -12,6 +12,7 @@ vi.mock("../lib/api", () => ({
   getPermissions: vi.fn(async () => state.perms),
   requestPermission: vi.fn(async () => undefined),
   openPermissionSettings: vi.fn(async () => undefined),
+  restartApp: vi.fn(async () => undefined),
   getAutostart: vi.fn(async () => false),
   setAutostart: vi.fn(async () => undefined),
   listenStartup: vi.fn(async (cb: (s: StartupStatus) => void) => { startupCb = cb; return () => { startupCb = null; }; }),
@@ -99,6 +100,26 @@ describe("StartupScreen", () => {
 
     state.perms = [{ ...screenPerm, granted: true }];
     act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  });
+
+  it("detects a grant made in System Settings and offers a restart when macOS needs one", async () => {
+    state.status = { phase: "ready", checks };
+    state.perms = [screenPerm];
+    const onDone = vi.fn();
+    render(<StartupScreen onDone={onDone} minMs={10} />);
+    expect(await screen.findByRole("button", { name: "Grant Screen Recording" })).toBeTruthy();
+
+    state.perms = [{ ...screenPerm, granted: true, needs_restart: true }];
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByText("Permission granted — restart to finish")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Grant Screen Recording" })).toBeNull();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(onDone).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Restart SentFinder" }));
+    await waitFor(() => expect(api.restartApp).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 

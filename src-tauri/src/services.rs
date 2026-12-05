@@ -5,7 +5,8 @@
 use crate::permissions::Permission;
 use crate::runtime::{EmitFn, Manager, SyncStatus};
 use anyhow::{Result, anyhow, bail};
-use sentfinder_cli::autopilot::{AutopilotOptions, run_until};
+use sentfinder_cli::autopilot::{AutopilotOptions, DEFAULT_STALL_AFTER, RunRecord, run_until};
+use sentfinder_cli::control::{self, ControlAction, ControlRequest, TrustEntry};
 use sentfinder_core::activity::AgentActivity;
 use sentfinder_core::locks::{self, LockHeld, LockInfo, LockOwner};
 use serde::{Deserialize, Serialize};
@@ -252,7 +253,18 @@ pub struct AutopilotConfig {
     pub agent: String,
     pub command: Vec<String>,
     pub enabled: bool,
+    /// Model override for the agent CLI (`--model`/`-m`); `None` = the CLI's own default.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Kill a run after this many seconds; `None` = [`DEFAULT_TIMEOUT_SECS`].
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
 }
+
+/// Default run timeout of an in-app autopilot.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
+const MIN_TIMEOUT_SECS: u64 = 10;
+const MAX_TIMEOUT_SECS: u64 = 24 * 3600;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AutopilotStatus {
@@ -264,6 +276,9 @@ pub struct AutopilotStatus {
     pub external_pid: Option<u32>,
     pub last_error: Option<String>,
     pub activity: Option<AgentActivity>,
+    pub model: Option<String>,
+    /// The effective run timeout in seconds.
+    pub timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -275,6 +290,8 @@ struct TaskStatus {
 
 struct AutopilotTask {
     command: Vec<String>,
+    model: Option<String>,
+    timeout_secs: Option<u64>,
     stop: watch::Sender<bool>,
     join: tokio::task::JoinHandle<()>,
     status: Arc<StdMutex<TaskStatus>>,
@@ -483,6 +500,8 @@ impl Services {
         let mut tasks = self.tasks.lock().await;
         if let Some(t) = tasks.get(&key)
             && t.command == cfg.command
+            && t.model == cfg.model
+            && t.timeout_secs == cfg.timeout_secs
             && !t.join.is_finished()
         {
             return Ok(());
@@ -494,8 +513,12 @@ impl Services {
         let (stop_tx, stop_rx) = watch::channel(false);
         let me = self.clone();
         let (agent, command, st) = (cfg.agent.clone(), cfg.command.clone(), status.clone());
-        let join = tokio::spawn(async move { me.supervise(root, agent, command, stop_rx, st).await });
-        tasks.insert(key, AutopilotTask { command: cfg.command.clone(), stop: stop_tx, join, status });
+        let (model, timeout) = (cfg.model.clone(), Duration::from_secs(cfg.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS)));
+        let join = tokio::spawn(async move { me.supervise(root, agent, command, model, timeout, stop_rx, st).await });
+        tasks.insert(
+            key,
+            AutopilotTask { command: cfg.command.clone(), model: cfg.model.clone(), timeout_secs: cfg.timeout_secs, stop: stop_tx, join, status },
+        );
         drop(tasks);
         self.changed();
         Ok(())
@@ -524,6 +547,8 @@ impl Services {
         root: PathBuf,
         agent: String,
         command: Vec<String>,
+        model: Option<String>,
+        timeout: Duration,
         mut stop: watch::Receiver<bool>,
         status: Arc<StdMutex<TaskStatus>>,
     ) {
@@ -562,7 +587,7 @@ impl Services {
                 agent: agent.clone(),
                 command: command.clone(),
                 poll: Duration::from_secs(3),
-                timeout: Duration::from_secs(1800),
+                timeout,
                 max_runs_per_hour: 30,
                 max_agent_turns: 6,
                 catch_up: false,
@@ -570,6 +595,8 @@ impl Services {
                 once: false,
                 owner: LockOwner::App,
                 path: Some(self.path_env()),
+                model: model.clone(),
+                stall_after: DEFAULT_STALL_AFTER,
             };
             let started = Instant::now();
             let result = run_until(&root, opts, stop.clone()).await;
@@ -660,6 +687,8 @@ impl Services {
                     external_pid: external,
                     last_error: st.last_error,
                     activity: activity.get(&c.agent).cloned(),
+                    model: c.model.clone(),
+                    timeout_secs: c.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS),
                 }
             })
             .collect();
@@ -675,6 +704,8 @@ impl Services {
                     running: false,
                     external_pid: Some(info.pid),
                     last_error: None,
+                    model: None,
+                    timeout_secs: DEFAULT_TIMEOUT_SECS,
                 });
             }
         }
@@ -692,15 +723,22 @@ impl Services {
             bail!("the agent command is empty (e.g. hermes chat -Q -q)");
         }
         let store = self.manager.store_of(ws).await?; // errors for unknown workspaces
-        let cfg = AutopilotConfig { workspace_id: ws.to_string(), agent: agent.clone(), command, enabled };
-        {
+        let cfg = {
             let mut cfgs = self.configs.lock().unwrap_or_else(|e| e.into_inner());
+            // The model and timeout belong to the agent, not to one toggle: keep them.
+            let (model, timeout_secs) = cfgs
+                .iter()
+                .find(|c| c.workspace_id == ws && c.agent == agent)
+                .map(|c| (c.model.clone(), c.timeout_secs))
+                .unwrap_or_default();
+            let cfg = AutopilotConfig { workspace_id: ws.to_string(), agent: agent.clone(), command, enabled, model, timeout_secs };
             match cfgs.iter_mut().find(|c| c.workspace_id == ws && c.agent == agent) {
                 Some(c) => *c = cfg.clone(),
                 None => cfgs.push(cfg.clone()),
             }
             save_configs(&self.data_dir, &cfgs)?;
-        }
+            cfg
+        };
         if enabled {
             // The agent runs on this device: bind it so every device shows where it lives.
             let device = self.manager.device_id_of(ws).await?;
@@ -712,6 +750,75 @@ impl Services {
         }
         self.changed();
         self.status_of(ws, &agent).await
+    }
+
+    /// Set (or clear, with `None`) the model and run timeout of a configured autopilot. A running
+    /// supervisor is restarted to pick them up (which ends a run that is in progress).
+    pub async fn set_autopilot_options(self: &Arc<Self>, ws: &str, agent: &str, model: Option<String>, timeout_secs: Option<u64>) -> Result<()> {
+        let agent = normalize_agent(agent)?;
+        let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        if let Some(m) = &model
+            && (m.chars().count() > 80 || m.chars().any(|c| c.is_control() || c.is_whitespace()))
+        {
+            bail!("the model name must be a single word of at most 80 characters (e.g. claude-sonnet-5)");
+        }
+        if let Some(t) = timeout_secs
+            && !(MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&t)
+        {
+            bail!("the timeout must be between {MIN_TIMEOUT_SECS} seconds and 24 hours");
+        }
+        let cfg = {
+            let mut cfgs = self.configs.lock().unwrap_or_else(|e| e.into_inner());
+            let c = cfgs
+                .iter_mut()
+                .find(|c| c.workspace_id == ws && c.agent == agent)
+                .ok_or_else(|| anyhow!("add @{agent} in the Autopilot settings first, then set its model and timeout"))?;
+            c.model = model;
+            c.timeout_secs = timeout_secs;
+            let cfg = c.clone();
+            save_configs(&self.data_dir, &cfgs)?;
+            cfg
+        };
+        if cfg.enabled {
+            self.start_task(&cfg).await?;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Ask an agent's autopilot (on this or another device) to pause, resume or stop its
+    /// current run. Signed with this device's key; the feed shows who asked.
+    pub async fn control_agent(&self, ws: &str, agent: &str, action: &str, reason: &str) -> Result<ControlRequest> {
+        let action = ControlAction::parse(action)?;
+        let root = self.manager.workspace_root(ws).await?;
+        let (agent, reason) = (agent.to_string(), reason.to_string());
+        let req = tokio::task::spawn_blocking(move || control::issue(&root, &agent, action, "user", &reason)).await??;
+        self.changed();
+        Ok(req)
+    }
+
+    pub async fn list_trusted(&self, ws: &str) -> Result<Vec<TrustEntry>> {
+        let root = self.manager.workspace_root(ws).await?;
+        Ok(tokio::task::spawn_blocking(move || control::load_trust(&root)).await?)
+    }
+
+    pub async fn set_trusted(&self, ws: &str, agent: &str, device_id: &str, trusted: bool) -> Result<()> {
+        let root = self.manager.workspace_root(ws).await?;
+        let (agent, device_id) = (agent.to_string(), device_id.to_string());
+        tokio::task::spawn_blocking(move || control::set_trusted(&root, &agent, &device_id, trusted)).await??;
+        self.changed();
+        Ok(())
+    }
+
+    /// The newest (max 50) finished runs of an agent on this device.
+    pub async fn list_runs(&self, ws: &str, agent: &str) -> Result<Vec<RunRecord>> {
+        let agent = normalize_agent(agent)?;
+        let root = self.manager.workspace_root(ws).await?;
+        Ok(tokio::task::spawn_blocking(move || sentfinder_cli::autopilot::list_runs(&root, &agent, 50)).await?)
+    }
+
+    pub async fn local_device_id(&self, ws: &str) -> Result<String> {
+        self.manager.device_id_of(ws).await
     }
 
     pub async fn remove_autopilot(&self, ws: &str, agent: &str) -> Result<()> {
@@ -1176,7 +1283,7 @@ mod tests {
         assert_eq!(st.agent, "bot");
         assert!(st.enabled);
         let persisted: Vec<AutopilotConfig> = serde_json::from_slice(&std::fs::read(e.dir.join("autopilots.json")).unwrap()).unwrap();
-        assert_eq!(persisted, vec![AutopilotConfig { workspace_id: e.ws.clone(), agent: "bot".into(), command: cmd.clone(), enabled: true }]);
+        assert_eq!(persisted, vec![AutopilotConfig { workspace_id: e.ws.clone(), agent: "bot".into(), command: cmd.clone(), enabled: true, model: None, timeout_secs: None }]);
         let store = e.m.store_of(&e.ws).await.unwrap();
         let wsf = store.workspace().unwrap();
         let bound = wsf.agents.iter().find(|a| a.handle == "bot").expect("agent registered");
@@ -1235,6 +1342,63 @@ mod tests {
         e.svc.remove_autopilot(&e.ws, "bot").await.unwrap();
         assert!(e.svc.list_autopilots(&e.ws).await.unwrap().is_empty());
         assert_eq!(load_configs(&e.dir), vec![]);
+    }
+
+    #[tokio::test]
+    async fn options_trust_control_and_runs_commands() {
+        let e = env().await;
+        let cmd = script(&e.dir, "agent", "did it", 0);
+        // Unknown agents can't be configured before they are added.
+        assert!(e.svc.set_autopilot_options(&e.ws, "bot", Some("m".into()), None).await.is_err());
+        let st = e.svc.set_autopilot(&e.ws, "bot", cmd.clone(), true).await.unwrap();
+        assert_eq!((st.model.clone(), st.timeout_secs), (None, DEFAULT_TIMEOUT_SECS));
+
+        e.svc.set_autopilot_options(&e.ws, "@Bot", Some(" claude-sonnet-5 ".into()), Some(600)).await.unwrap();
+        let st = e.svc.status_of(&e.ws, "bot").await.unwrap();
+        assert_eq!((st.model.as_deref(), st.timeout_secs), (Some("claude-sonnet-5"), 600));
+        let persisted: Vec<AutopilotConfig> = serde_json::from_slice(&std::fs::read(e.dir.join("autopilots.json")).unwrap()).unwrap();
+        assert_eq!((persisted[0].model.as_deref(), persisted[0].timeout_secs), (Some("claude-sonnet-5"), Some(600)));
+        // Toggling keeps the options.
+        e.svc.set_autopilot(&e.ws, "bot", cmd.clone(), true).await.unwrap();
+        assert_eq!(e.svc.status_of(&e.ws, "bot").await.unwrap().model.as_deref(), Some("claude-sonnet-5"));
+        // Old autopilots.json files (no model/timeout) still load.
+        let old: Vec<AutopilotConfig> = serde_json::from_str(r#"[{"workspace_id":"w","agent":"a","command":["x"],"enabled":true}]"#).unwrap();
+        assert_eq!((old[0].model.clone(), old[0].timeout_secs), (None, None));
+        // Validation.
+        assert!(e.svc.set_autopilot_options(&e.ws, "bot", Some("two words".into()), None).await.is_err());
+        assert!(e.svc.set_autopilot_options(&e.ws, "bot", None, Some(1)).await.is_err());
+        e.svc.set_autopilot_options(&e.ws, "bot", Some("  ".into()), None).await.unwrap();
+        let st = e.svc.status_of(&e.ws, "bot").await.unwrap();
+        assert_eq!((st.model, st.timeout_secs), (None, DEFAULT_TIMEOUT_SECS));
+
+        // Trust list.
+        let dev = e.svc.local_device_id(&e.ws).await.unwrap();
+        assert_eq!(dev, e.m.device_id_of(&e.ws).await.unwrap());
+        assert!(e.svc.list_trusted(&e.ws).await.unwrap().is_empty());
+        e.svc.set_trusted(&e.ws, "Hermes", "dev-x", true).await.unwrap();
+        let t = e.svc.list_trusted(&e.ws).await.unwrap();
+        assert_eq!((t[0].agent.as_str(), t[0].device_id.as_str()), ("hermes", "dev-x"));
+        assert!(t[0].added_ms > 0);
+        e.svc.set_trusted(&e.ws, "hermes", "dev-x", false).await.unwrap();
+        assert!(e.svc.list_trusted(&e.ws).await.unwrap().is_empty());
+
+        // Control: a signed request file + feed line (the in-app autopilot, same device, obeys it).
+        let store = e.m.store_of(&e.ws).await.unwrap();
+        let req = e.svc.control_agent(&e.ws, "bot", "pause", "testing").await.unwrap();
+        assert_eq!((req.target.as_str(), req.from_agent.as_str(), req.from_device.as_str()), ("bot", "user", dev.as_str()));
+        wait_for("paused by the in-app autopilot", || store.read_activity("bot").unwrap().is_some_and(|a| a.paused && a.paused_by.as_deref() == Some("user"))).await;
+        assert!(e.svc.control_agent(&e.ws, "bot", "explode", "").await.is_err());
+        e.svc.control_agent(&e.ws, "bot", "resume", "").await.unwrap();
+        wait_for("resumed", || store.read_activity("bot").unwrap().is_some_and(|a| !a.paused)).await;
+
+        // Runs history (newest first, from this device).
+        e.m.post_message(&e.ws, "@bot please help", vec![]).await.unwrap();
+        wait_for("a finished run", || store.read_activity("bot").unwrap().is_some_and(|a| a.state == ActivityState::Done)).await;
+        let runs = e.svc.list_runs(&e.ws, "bot").await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].end_reason, sentfinder_core::activity::EndReason::Completed);
+        assert!(e.svc.list_runs(&e.ws, "nobody").await.unwrap().is_empty());
+        e.svc.shutdown().await;
     }
 
     #[tokio::test]

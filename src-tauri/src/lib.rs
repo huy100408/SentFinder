@@ -6,6 +6,8 @@ mod services;
 
 use permissions::Permission;
 use runtime::{ClipboardPayload, Manager, SyncStatus, WorkspaceState, WorkspaceSummary};
+use sentfinder_cli::autopilot::RunRecord;
+use sentfinder_cli::control::{ControlRequest, TrustEntry};
 use sentfinder_core::activity::AgentActivity;
 use sentfinder_core::lilfinder::{Assignment, ChatReply, ChatTurn, Summary};
 use sentfinder_core::llm::LlmSettings;
@@ -33,6 +35,11 @@ async fn allow_assets(app: &AppHandle, m: &Manager, workspace_id: &str) {
             .asset_protocol_scope()
             .allow_directory(root.join(".sentfinder").join("live"), true);
     }
+}
+
+/// Called by `main` before the app starts: runs the one-shot permission probe if requested.
+pub fn run_permission_probe_if_requested() -> bool {
+    permissions::run_probe_if_requested()
 }
 
 #[tauri::command]
@@ -258,6 +265,50 @@ async fn set_autopilot(
     enabled: bool,
 ) -> Res<AutopilotStatus> {
     svc.0.set_autopilot(&workspace_id, &agent, command, enabled).await.map_err(err)
+}
+
+/// Set (or clear with null) the model and run timeout (seconds) of a configured autopilot.
+#[tauri::command]
+async fn set_autopilot_options(
+    svc: State<'_, Svc>,
+    workspace_id: String,
+    agent: String,
+    model: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Res<()> {
+    svc.0.set_autopilot_options(&workspace_id, &agent, model, timeout_secs).await.map_err(err)
+}
+
+/// Ask `agent`'s autopilot (any device) to `pause` | `resume` | `stop_run`; signed with this device's key.
+#[tauri::command]
+async fn control_agent(svc: State<'_, Svc>, workspace_id: String, agent: String, action: String, reason: String) -> Res<ControlRequest> {
+    svc.0.control_agent(&workspace_id, &agent, &action, &reason).await.map_err(err)
+}
+
+#[tauri::command]
+async fn list_trusted(svc: State<'_, Svc>, workspace_id: String) -> Res<Vec<TrustEntry>> {
+    svc.0.list_trusted(&workspace_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn set_trusted(svc: State<'_, Svc>, workspace_id: String, agent: String, device_id: String, trusted: bool) -> Res<()> {
+    svc.0.set_trusted(&workspace_id, &agent, &device_id, trusted).await.map_err(err)
+}
+
+#[tauri::command]
+async fn list_runs(svc: State<'_, Svc>, workspace_id: String, agent: String) -> Res<Vec<RunRecord>> {
+    svc.0.list_runs(&workspace_id, &agent).await.map_err(err)
+}
+
+#[tauri::command]
+async fn local_device_id(svc: State<'_, Svc>, workspace_id: String) -> Res<String> {
+    svc.0.local_device_id(&workspace_id).await.map_err(err)
+}
+
+/// Relaunch the app (e.g. after granting Screen Recording, which only applies to a new process).
+#[tauri::command]
+fn restart_app(app: AppHandle) {
+    app.restart();
 }
 
 #[tauri::command]
@@ -606,7 +657,14 @@ pub fn run() {
             detect_agent_clis,
             list_autopilots,
             set_autopilot,
+            set_autopilot_options,
+            control_agent,
+            list_trusted,
+            set_trusted,
+            list_runs,
+            local_device_id,
             remove_autopilot,
+            restart_app,
             take_over,
             startup_status,
             run_startup,

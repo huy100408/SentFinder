@@ -1,5 +1,6 @@
 import type {
-  ActivityEventPayload, AgentActivity, AgentCli, AutopilotStatus, Permission, PermissionId, StartupStatus, TakeOverTarget,
+  ActivityEventPayload, AgentActivity, AgentCli, AutopilotStatus, ControlAction, ControlRequest, Permission, PermissionId, RunRecord,
+  StartupStatus, TakeOverTarget, TrustedController,
   ApprovalRequest, Assignment, ChatMessage, LilFinderReply, LilFinderSummary, LiveScreen, LlmSettings, Task,
   ClipboardPayload,
   FeedEvent,
@@ -272,6 +273,11 @@ export async function getPermissions(): Promise<Permission[]> {
 export async function requestPermission(id: PermissionId): Promise<void> {
   if (isTauri()) await invoke("request_permission", { id });
 }
+/** Quit and relaunch SentFinder (applies permissions macOS only grants to a fresh process). */
+export async function restartApp(): Promise<void> {
+  await invoke("restart_app");
+}
+
 export async function openPermissionSettings(id: PermissionId): Promise<void> {
   if (isTauri()) await invoke("open_permission_settings", { id });
 }
@@ -300,6 +306,34 @@ export async function setAutopilot(
 }
 export async function removeAutopilot(workspaceId: string, agent: string): Promise<void> {
   return invoke("remove_autopilot", { workspaceId, agent });
+}
+export async function setAutopilotOptions(
+  workspaceId: string,
+  agent: string,
+  model: string | null,
+  timeoutSecs: number | null,
+): Promise<void> {
+  await invoke("set_autopilot_options", { workspaceId, agent, model, timeoutSecs });
+}
+export async function controlAgent(
+  workspaceId: string,
+  agent: string,
+  action: ControlAction,
+  reason: string,
+): Promise<ControlRequest> {
+  return invoke("control_agent", { workspaceId, agent, action, reason });
+}
+export async function listTrusted(workspaceId: string): Promise<TrustedController[]> {
+  return isTauri() ? invoke("list_trusted", { workspaceId }) : [];
+}
+export async function setTrusted(workspaceId: string, agent: string, deviceId: string, trusted: boolean): Promise<void> {
+  await invoke("set_trusted", { workspaceId, agent, deviceId, trusted });
+}
+export async function listRuns(workspaceId: string, agent: string): Promise<RunRecord[]> {
+  return isTauri() ? invoke("list_runs", { workspaceId, agent }) : [];
+}
+export async function localDeviceId(workspaceId: string): Promise<string> {
+  return isTauri() ? invoke("local_device_id", { workspaceId }) : "";
 }
 export async function takeOver(workspaceId: string, what: TakeOverTarget, agent?: string): Promise<void> {
   return invoke("take_over", { workspaceId, what, agent });

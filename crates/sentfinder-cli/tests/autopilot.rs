@@ -24,7 +24,7 @@ fn autopilot_wakes_agent_once_per_message() {
     };
     run();
     let feed = sf(&["feed", dir, "--limit", "50"]);
-    let replies: Vec<&str> = feed.lines().filter(|l| l.contains("] bot: ")).collect();
+    let replies: Vec<&str> = feed.lines().filter(|l| l.contains("[Message] bot: ")).collect();
     assert_eq!(replies.len(), 1, "feed:\n{feed}");
     assert!(replies[0].contains("You are @bot"), "{}", replies[0]);
     // The full (multi-line) prompt the agent received quotes the inbox message.
@@ -32,7 +32,7 @@ fn autopilot_wakes_agent_once_per_message() {
     let bot_texts: Vec<String> = raw
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| v["author"] == "bot")
+        .filter(|v| v["author"] == "bot" && v["kind"] == "message")
         .map(|v| v["text"].as_str().unwrap_or_default().to_string())
         .collect();
     assert_eq!(bot_texts.len(), 1);
@@ -42,13 +42,13 @@ fn autopilot_wakes_agent_once_per_message() {
     // message, which mentions @bot inside the quoted prompt, must not wake it either).
     run();
     let feed2 = sf(&["feed", dir, "--limit", "50"]);
-    assert_eq!(feed2.lines().filter(|l| l.contains("] bot: ")).count(), 1, "feed:\n{feed2}");
+    assert_eq!(feed2.lines().filter(|l| l.contains("[Message] bot: ")).count(), 1, "feed:\n{feed2}");
 
     // A new message wakes it again.
     sf(&["send", dir, "--as", "user", "@bot thanks, one more thing"]);
     run();
     let feed3 = sf(&["feed", dir, "--limit", "50"]);
-    assert_eq!(feed3.lines().filter(|l| l.contains("] bot: ")).count(), 2, "feed:\n{feed3}");
+    assert_eq!(feed3.lines().filter(|l| l.contains("[Message] bot: ")).count(), 2, "feed:\n{feed3}");
 }
 
 fn plant_lock(dir: &std::path::Path, file: &str) {

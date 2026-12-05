@@ -280,6 +280,14 @@ export interface LiveScreen {
 
 export type ActivityState = "idle" | "waking" | "running" | "done" | "failed" | "paused";
 
+export type ActivityStepKind = "received" | "started" | "tool" | "command" | "message" | "output" | "error" | "control" | "finished";
+export type EndReason = "completed" | "failed" | "interrupted" | "timed_out" | "stopped" | "spawn_error";
+
+/** One redacted step of an agent run (title <= 160 chars, detail <= 600). */
+export interface ActivityStep { ts: number; kind: ActivityStepKind; title: string; detail: string }
+/** An inbox item the agent has received but not started yet. */
+export interface QueuedItem { event_id: string; summary: string; from: string; received_ms: number }
+
 export interface AgentActivity {
   agent: string;
   device_id: string;
@@ -297,6 +305,18 @@ export interface AgentActivity {
   runs_today: number;
   tail: string[];
   command: string;
+  // Live-coordination fields (v0.3.0). Optional: records from older peers do not carry them.
+  steps?: ActivityStep[];
+  queue?: QueuedItem[];
+  paused?: boolean;
+  paused_by?: string | null;
+  pause_reason?: string | null;
+  paused_ms?: number | null;
+  last_progress_ms?: number;
+  stalled_since_ms?: number | null;
+  end_reason?: EndReason | null;
+  end_detail?: string;
+  model?: string | null;
 }
 
 export interface ActivityEventPayload {
@@ -321,6 +341,27 @@ export interface AutopilotStatus {
   external_pid: number | null;
   last_error: string | null;
   activity: AgentActivity | null;
+  /** Per-agent model override; null/absent = the CLI default. */
+  model?: string | null;
+  /** Run time limit in seconds; null/absent = the default (1800). */
+  timeout_secs?: number | null;
+}
+
+export type ControlAction = "pause" | "resume" | "stop_run";
+
+/** A signed pause/resume/stop-run request. */
+export interface ControlRequest {
+  id: string; workspace_id: string; target: string; action: ControlAction; from_agent: string; from_device: string;
+  reason: string; issued_ms: number; expires_ms: number; sig: string;
+}
+
+/** (agent, device) pair allowed to pause/stop this device's agents. agent "*" = any agent on that device. */
+export interface TrustedController { agent: string; device_id: string; added_ms: number }
+
+/** One finished autopilot run (local history, newest first). */
+export interface RunRecord {
+  started_ms: number; finished_ms: number; summary: string; end_reason: EndReason | null; end_detail: string;
+  exit_code: number | null; steps: number;
 }
 
 export type StartupPhase = "checking" | "starting" | "ready";
@@ -359,6 +400,8 @@ export interface Permission {
   granted: boolean;
   required: boolean;
   why: string;
+  /** Granted after the app started; macOS applies it only after a restart. */
+  needs_restart?: boolean;
 }
 
 export type TakeOverTarget = "serve" | "autopilot";

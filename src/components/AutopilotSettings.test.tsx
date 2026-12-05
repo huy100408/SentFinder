@@ -1,12 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Agent, AgentActivity, AgentCli, AutopilotStatus, Device, WorkspaceState } from "../lib/types";
+import type { Agent, AgentActivity, AgentCli, AutopilotStatus, Device, RunRecord, TrustedController, WorkspaceState } from "../lib/types";
 
 vi.mock("../lib/api", () => ({
   isTauri: () => true,
   setAutopilot: vi.fn(async () => ({})),
   removeAutopilot: vi.fn(async () => undefined),
   takeOver: vi.fn(async () => undefined),
+  setAutopilotOptions: vi.fn(async (..._a: unknown[]) => undefined),
+  listTrusted: vi.fn(async (_w: string): Promise<TrustedController[]> => []),
+  setTrusted: vi.fn(async (..._a: unknown[]) => undefined),
+  listRuns: vi.fn(async (_w: string, _a: string): Promise<RunRecord[]> => []),
+  localDeviceId: vi.fn(async (_w: string) => "d0"),
 }));
 
 import * as api from "../lib/api";
@@ -137,5 +142,85 @@ describe("AutopilotSettings popup", () => {
     render(<AutopilotSettings {...base} autopilots={[]} prefillAgent="codex-pc" />);
     expect((screen.getByLabelText("Agent handle") as HTMLInputElement).value).toBe("codex-pc");
     expect((screen.getByLabelText("Command") as HTMLInputElement).value).toBe("codex exec");
+  });
+});
+
+describe("AutopilotSettings: options, trust and history", () => {
+  const base = { open: true, onClose: () => {}, workspaceId: "w1", clis, notify: vi.fn(), refresh: vi.fn(async () => {}) };
+  beforeEach(() => {
+    vi.mocked(api.listTrusted).mockResolvedValue([]);
+    vi.mocked(api.listRuns).mockResolvedValue([]);
+  });
+
+  it("saves per-agent Model and Timeout (minutes → seconds) via set_autopilot_options", async () => {
+    render(<AutopilotSettings {...base} autopilots={[status({ model: null, timeout_secs: null })]} />);
+    const model = screen.getByLabelText("Model for @hermes-win") as HTMLInputElement;
+    const timeout = screen.getByLabelText("Timeout for @hermes-win (minutes)") as HTMLInputElement;
+    expect(model.placeholder).toBe("default");
+    expect(model.value).toBe("");
+    expect(timeout.value).toBe("30");
+    fireEvent.change(model, { target: { value: "  gpt-5.1  " } });
+    fireEvent.change(timeout, { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save options for @hermes-win" }));
+    await waitFor(() => expect(api.setAutopilotOptions).toHaveBeenCalledWith("w1", "hermes-win", "gpt-5.1", 2700));
+    await waitFor(() => expect(base.refresh).toHaveBeenCalled());
+    fireEvent.change(model, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save options for @hermes-win" }));
+    await waitFor(() => expect(api.setAutopilotOptions).toHaveBeenLastCalledWith("w1", "hermes-win", null, 2700));
+  });
+
+  it("shows saved values, defaults an untouched timeout to 30 minutes and rejects an invalid one", async () => {
+    render(<AutopilotSettings {...base} autopilots={[status({ model: "opus", timeout_secs: 600 }), status({ agent: "codex", model: null })]} />);
+    expect((screen.getByLabelText("Model for @hermes-win") as HTMLInputElement).value).toBe("opus");
+    expect((screen.getByLabelText("Timeout for @hermes-win (minutes)") as HTMLInputElement).value).toBe("10");
+    fireEvent.click(screen.getByRole("button", { name: "Save options for @codex" }));
+    await waitFor(() => expect(api.setAutopilotOptions).toHaveBeenCalledWith("w1", "codex", null, 1800));
+    fireEvent.change(screen.getByLabelText("Timeout for @codex (minutes)"), { target: { value: "0" } });
+    vi.mocked(api.setAutopilotOptions).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Save options for @codex" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Timeout");
+    expect(api.setAutopilotOptions).not.toHaveBeenCalled();
+  });
+
+  it("lists workspace agents on other devices as a trust checklist; This device is always allowed; toggling calls set_trusted", async () => {
+    vi.mocked(api.listTrusted).mockResolvedValue([{ agent: "hermes-mac", device_id: "dm", added_ms: 1 }, { agent: "*", device_id: "dx", added_ms: 2 }]);
+    render(<AutopilotSettings {...base} autopilots={[status()]} agents={[local, remote]} devices={[mac]} thisDeviceId="d0" />);
+    const always = screen.getByRole("checkbox", { name: "This device (always)" }) as HTMLInputElement;
+    expect(always.checked).toBe(true);
+    expect(always.disabled).toBe(true);
+    const macBox = await screen.findByRole("checkbox", { name: "@hermes-mac on Mac" }) as HTMLInputElement;
+    await waitFor(() => expect(macBox.checked).toBe(true));
+    expect(screen.queryByRole("checkbox", { name: /@hermes-win on/ })).toBeNull(); // local agent is covered by "This device"
+    expect(screen.getByRole("checkbox", { name: /Any agent on dx/ })).toBeTruthy(); // trusted entry for a device not in the roster
+    vi.mocked(api.listTrusted).mockResolvedValue([{ agent: "*", device_id: "dx", added_ms: 2 }]);
+    fireEvent.click(macBox);
+    await waitFor(() => expect(api.setTrusted).toHaveBeenCalledWith("w1", "hermes-mac", "dm", false));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "@hermes-mac on Mac" }) as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name: "@hermes-mac on Mac" }));
+    await waitFor(() => expect(api.setTrusted).toHaveBeenLastCalledWith("w1", "hermes-mac", "dm", true));
+  });
+
+  it("shows run history: end reason, duration, summary", async () => {
+    vi.mocked(api.listRuns).mockImplementation(async (_w: string, agent: string) => agent === "hermes-win" ? [
+      { started_ms: 1_800_000_000_000, finished_ms: 1_800_000_125_000, summary: "Verify the sky-blue UI", end_reason: "completed", end_detail: "", exit_code: 0, steps: 7 },
+      { started_ms: 1_700_000_000_000, finished_ms: 1_700_001_800_000, summary: "Long build", end_reason: "timed_out", end_detail: "exceeded 30 min", exit_code: null, steps: 1 },
+    ] : []);
+    render(<AutopilotSettings {...base} autopilots={[status()]} />);
+    const history = await screen.findByRole("region", { name: "Run history" });
+    await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(2));
+    const [first, second] = within(history).getAllByRole("listitem");
+    expect(first.textContent).toContain("Completed");
+    expect(first.textContent).toContain("2:05");
+    expect(first.textContent).toContain("7 steps");
+    expect(first.textContent).toContain("Verify the sky-blue UI");
+    expect(second.textContent).toContain("Timed out");
+    expect(second.textContent).toContain("30:00");
+    expect(second.textContent).toContain("exceeded 30 min");
+    expect(api.listRuns).toHaveBeenCalledWith("w1", "hermes-win");
+  });
+
+  it("shows an empty history", async () => {
+    render(<AutopilotSettings {...base} autopilots={[status()]} />);
+    expect(await screen.findByText("No finished runs yet.")).toBeTruthy();
   });
 });

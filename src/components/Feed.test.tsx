@@ -40,6 +40,32 @@ describe("Feed cards", () => {
   });
 });
 
+describe("Feed status chips", () => {
+  const sys = (id: string, text: string, ts = 1_700_000_000_000) => ev(id, text, ts, { kind: "system", author: "hermes-mac" });
+
+  it("renders autopilot receipts and run status as one-line chips, not cards", () => {
+    const lines = [
+      "📥 Task received — working on it now: Verify UI", "▶️ Now working on: Verify UI", "⏸ @hermes asked @hermes-mac to pause: too slow", "▶ @hermes asked @hermes-mac to resume",
+      "⏹ @hermes asked @hermes-mac to stop the run", "⚠️ @hermes-mac has shown no progress for 4 min", "🚫 Ignored pause of @x from @y: not trusted on this device",
+    ];
+    const { container } = render(renderFeed(lines.map((t, i) => sys(`s${i}`, t, 1_700_000_000_000 + i * 1000))));
+    const chips = container.querySelectorAll(".fd-status-chip");
+    expect(chips).toHaveLength(lines.length);
+    expect(container.querySelectorAll("article.fd-card")).toHaveLength(0);
+    expect([...chips].map((c) => c.getAttribute("data-tone"))).toEqual(["info", "go", "warn", "go", "stop", "warn", "stop"]);
+    expect(chips[0].textContent).toContain("Task received — working on it now: Verify UI");
+    expect(chips[0].getAttribute("title")).toContain("📥");
+    expect(chips[0].id).toBe("event-s0"); // still a jump target
+  });
+
+  it("keeps other System lines and non-System lines as normal cards", () => {
+    const { container } = render(renderFeed([sys("a", "Device Mac joined the workspace"), ev("b", "📥 typed by a person", 1_700_000_100_000), sys("c", "📥 Task received — queued (#2) behind: X", 1_700_000_200_000)]));
+    expect(container.querySelectorAll("article.fd-card")).toHaveLength(2);
+    expect(container.querySelectorAll(".fd-status-chip")).toHaveLength(1);
+    expect(screen.getByText("Device Mac joined the workspace")).toBeTruthy();
+  });
+});
+
 describe("Feed scrolling", () => {
   function scroller(container: HTMLElement) {
     const el = container.querySelector(".fd-scroll") as HTMLDivElement;

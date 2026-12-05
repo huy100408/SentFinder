@@ -211,12 +211,12 @@ function MainApp() {
         <Suspense fallback={null}><AnimatePresence initial={false} mode="wait">
           {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
           {panel === "settings" && <AppSettings theme={theme} setTheme={setTheme} onClose={() => setPanel(null)} openAgents={() => setAutopilotOpen({ prefill: null })} notify={notify} />}
-          {panel === "activity" && <ActivityPanel key={`activity-${id}`} activity={activity} onClose={() => setPanel(null)} onOpenEvent={(eid) => setHighlight(eid)} />}
+          {panel === "activity" && <ActivityPanel key={`activity-${id}`} activity={activity} workspaceId={id} notify={notify} onClose={() => setPanel(null)} onOpenEvent={(eid) => setHighlight(eid)} />}
           {panel === "live" && <LiveScreens key={`live-${id}`} workspaceId={id} deviceId={state.this_device_id} onClose={() => setPanel(null)} notify={notify} />}
         </AnimatePresence></Suspense>
       </div>
     </main>
-    <AutopilotSettings key={`autopilot-${id}`} open={!!autopilotOpen} onClose={() => setAutopilotOpen(null)} workspaceId={id} autopilots={pilots.autopilots} clis={pilots.clis} refresh={pilots.refresh} prefillAgent={autopilotOpen?.prefill} notify={notify} />
+    <AutopilotSettings key={`autopilot-${id}`} open={!!autopilotOpen} onClose={() => setAutopilotOpen(null)} workspaceId={id} autopilots={pilots.autopilots} clis={pilots.clis} refresh={pilots.refresh} prefillAgent={autopilotOpen?.prefill} notify={notify} agents={state.workspace.agents} devices={devices} thisDeviceId={state.this_device_id} />
     <RulesEditor key={`rules-${id}`} workspaceId={id} rules={state.rules} open={panel === "rules"} onClose={() => setPanel(null)} />
     <PipelineBuilder key={`pipes-${id}`} workspaceId={id} pipelines={state.pipelines} open={panel === "pipelines"} onClose={() => setPanel(null)} />
     <AnimatePresence>{toast && <motion.div key="toast" className={`sf-toast ${toast.kind === "error" ? "sf-toast-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }} transition={{ type: "spring", stiffness: 460, damping: 30 }}>

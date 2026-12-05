@@ -14,6 +14,81 @@ pub const TAIL_MAX_LINES: usize = 40;
 pub const TAIL_MAX_CHARS: usize = 400;
 /// Max characters of [`AgentActivity::summary`].
 pub const SUMMARY_MAX_CHARS: usize = 200;
+/// Max entries in [`AgentActivity::steps`] (the newest are kept).
+pub const STEPS_MAX: usize = 60;
+/// Max entries in [`AgentActivity::queue`].
+pub const QUEUE_MAX: usize = 20;
+/// Max characters of [`ActivityStep::title`].
+pub const STEP_TITLE_MAX: usize = 160;
+/// Max characters of [`ActivityStep::detail`].
+pub const STEP_DETAIL_MAX: usize = 600;
+/// Max characters of free-text reasons/details (`pause_reason`, `end_detail`).
+pub const REASON_MAX_CHARS: usize = 300;
+
+/// What a live [`ActivityStep`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    Received,
+    Started,
+    Tool,
+    Command,
+    #[default]
+    Message,
+    Output,
+    Error,
+    Control,
+    Finished,
+}
+
+/// One redacted, size-limited line of what the running agent is doing.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ActivityStep {
+    #[serde(default)]
+    pub ts: i64,
+    #[serde(default)]
+    pub kind: StepKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+impl ActivityStep {
+    /// Build a step with the size limits and secret scrubbing already applied.
+    pub fn new(ts: i64, kind: StepKind, title: &str, detail: &str) -> Self {
+        ActivityStep { ts, kind, title: clean_text(title, STEP_TITLE_MAX, false), detail: clean_text(detail, STEP_DETAIL_MAX, true) }
+    }
+
+    pub fn sanitized(self) -> Self {
+        ActivityStep::new(self.ts, self.kind, &self.title, &self.detail)
+    }
+}
+
+/// An inbox item that was received but has not started running yet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct QueuedItem {
+    #[serde(default)]
+    pub event_id: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub received_ms: i64,
+}
+
+/// Why the last run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    Completed,
+    Failed,
+    Interrupted,
+    TimedOut,
+    Stopped,
+    SpawnError,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,6 +147,32 @@ pub struct AgentActivity {
     /// Program name only (e.g. "hermes"); never arguments.
     #[serde(default)]
     pub command: String,
+    /// What the running agent is doing, newest last (at most [`STEPS_MAX`]).
+    #[serde(default)]
+    pub steps: Vec<ActivityStep>,
+    /// Received but not started yet (at most [`QUEUE_MAX`]).
+    #[serde(default)]
+    pub queue: Vec<QueuedItem>,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub paused_by: Option<String>,
+    #[serde(default)]
+    pub pause_reason: Option<String>,
+    #[serde(default)]
+    pub paused_ms: Option<i64>,
+    /// Last time a new step or output line appeared.
+    #[serde(default)]
+    pub last_progress_ms: i64,
+    #[serde(default)]
+    pub stalled_since_ms: Option<i64>,
+    #[serde(default)]
+    pub end_reason: Option<EndReason>,
+    #[serde(default)]
+    pub end_detail: String,
+    /// Model override this agent runs with (if configured).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 impl AgentActivity {
@@ -81,8 +182,35 @@ impl AgentActivity {
         let joined = self.tail.join("\n");
         self.tail = clean_tail(&joined);
         self.command = program_name(&self.command);
+        let skip = self.steps.len().saturating_sub(STEPS_MAX);
+        self.steps = self.steps.drain(skip..).map(ActivityStep::sanitized).collect();
+        self.queue.truncate(QUEUE_MAX);
+        for q in &mut self.queue {
+            q.summary = clean_text(&q.summary, SUMMARY_MAX_CHARS, false);
+            q.from = clean_text(&q.from, 80, false);
+        }
+        self.pause_reason = self.pause_reason.take().map(|r| clean_text(&r, REASON_MAX_CHARS, false));
+        self.paused_by = self.paused_by.take().map(|r| clean_text(&r, 80, false));
+        self.end_detail = clean_text(&self.end_detail, REASON_MAX_CHARS, false);
+        self.model = self.model.take().map(|m| clean_text(&m, 80, false)).filter(|m| !m.is_empty());
         self
     }
+}
+
+/// ANSI-stripped, control-char-free, secret-redacted text of at most `max` characters.
+/// `multiline = false` flattens line breaks into single spaces.
+pub fn clean_text(raw: &str, max: usize, multiline: bool) -> String {
+    let stripped = strip_ansi(raw);
+    let lines: Vec<String> = stripped
+        .split('\n')
+        .map(|l| {
+            let l: String = l.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+            redact(l.trim()).trim().to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    let joined = lines.join(if multiline { "\n" } else { " " });
+    truncate_chars(&joined, max)
 }
 
 /// File name (without directory) for an agent's activity record.
@@ -321,5 +449,66 @@ mod tests {
         assert_eq!(a.command, "hermes");
         assert_eq!(a.tail.len(), TAIL_MAX_LINES);
         assert_eq!(a.tail[0], "red");
+    }
+
+    #[test]
+    fn old_records_without_live_fields_still_parse_and_new_ones_roundtrip() {
+        let old: AgentActivity = serde_json::from_str(r#"{"agent":"bot","state":"done","summary":"x"}"#).unwrap();
+        assert!(old.steps.is_empty() && old.queue.is_empty() && !old.paused && old.end_reason.is_none());
+        let a = AgentActivity {
+            agent: "bot".into(),
+            steps: vec![ActivityStep::new(5, StepKind::Command, "$ ls", "")],
+            queue: vec![QueuedItem { event_id: "e1".into(), summary: "s".into(), from: "alice".into(), received_ms: 9 }],
+            paused: true,
+            paused_by: Some("hermes".into()),
+            end_reason: Some(EndReason::TimedOut),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["steps"][0]["kind"], "command");
+        assert_eq!(v["end_reason"], "timed_out");
+        assert_eq!(serde_json::from_value::<AgentActivity>(v).unwrap(), a);
+        assert_eq!(serde_json::to_string(&EndReason::SpawnError).unwrap(), "\"spawn_error\"");
+        assert_eq!(serde_json::to_string(&StepKind::Received).unwrap(), "\"received\"");
+    }
+
+    #[test]
+    fn sanitized_caps_and_redacts_steps_and_queue() {
+        let steps: Vec<ActivityStep> = (0..80)
+            .map(|i| ActivityStep {
+                ts: i,
+                kind: StepKind::Tool,
+                title: format!("t{i} \u{1b}[31m{}\u{1b}[0m", "x".repeat(400)),
+                detail: format!("OPENAI_API_KEY=abc123 and sk-abcdefghijklmnopqrstuv {}", "y".repeat(900)),
+            })
+            .collect();
+        let queue: Vec<QueuedItem> = (0..30)
+            .map(|i| QueuedItem { event_id: format!("e{i}"), summary: "q".repeat(500), from: "a".into(), received_ms: i })
+            .collect();
+        let a = AgentActivity {
+            agent: "bot".into(),
+            steps,
+            queue,
+            pause_reason: Some("token: hunter2 ".repeat(40)),
+            end_detail: "d".repeat(900),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(a.steps.len(), STEPS_MAX);
+        assert_eq!(a.steps[0].ts, 20, "newest steps are kept");
+        assert!(a.steps.iter().all(|s| s.title.chars().count() <= STEP_TITLE_MAX && s.detail.chars().count() <= STEP_DETAIL_MAX));
+        assert!(a.steps.iter().all(|s| !s.title.contains('\u{1b}') && !s.detail.contains("abc123") && !s.detail.contains("abcdefghijklmnopqrstuv")));
+        assert_eq!(a.queue.len(), QUEUE_MAX);
+        assert_eq!(a.queue[0].event_id, "e0");
+        assert!(a.queue.iter().all(|q| q.summary.chars().count() <= SUMMARY_MAX_CHARS));
+        assert!(!a.pause_reason.unwrap().contains("hunter2"));
+        assert!(a.end_detail.chars().count() <= REASON_MAX_CHARS);
+    }
+
+    #[test]
+    fn clean_text_flattens_or_keeps_lines() {
+        assert_eq!(clean_text("a\n\n b", 50, false), "a b");
+        assert_eq!(clean_text("a\n\nb", 50, true), "a\nb");
+        assert_eq!(clean_text("password=hunter2\nok", 50, true), "password=[redacted]\nok");
     }
 }

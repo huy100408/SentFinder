@@ -31,7 +31,12 @@ on behalf of another agent, call request_approval and only proceed if it returns
 - ALWAYS finish a task with complete_task_with_handoff. Keep the handoff under 250 words: a crisp \
 Summary, the Files Changed list, Attachment IDs, and one concrete Next Action.\n\
 - When you receive work from another agent, read .sentfinder/reports/handoff-<task_id>.md instead of \
-raw logs; it is the token-efficient source of truth.";
+raw logs; it is the token-efficient source of truth.\n\
+- When an item reaches your inbox, an automatic non-waking receipt (\"Task received\") appears in the feed; \
+you don't need to acknowledge it. Reply with a short answer first, then do the work.\n\
+- get_agent_activity shows what a teammate's autopilot is doing right now (live steps, queue, paused/stalled). \
+control_agent asks a teammate's autopilot to pause, resume or stop its current run; it only works if that \
+device trusts you, and it grants no extra permissions.";
 
 pub struct McpServer {
     store: Arc<Store>,
@@ -117,6 +122,8 @@ impl McpServer {
             "start_live_screen" => self.start_live_screen(args).await,
             "stop_live_screen" => self.stop_live_screen().await,
             "get_live_screen" => return self.get_live_screen(args).unwrap_or_else(tool_error),
+            "get_agent_activity" => self.get_agent_activity(&args),
+            "control_agent" => self.control_agent(&args),
             other => Err(anyhow!("unknown tool: {other}")),
         };
         match out {
@@ -192,6 +199,34 @@ impl McpServer {
             None => "No active live screen frame from another device. Ask a teammate to start sharing and wait for workspace sync.".into(),
         };
         Ok(json!({"content": [{"type": "text", "text": text}], "isError": false}))
+    }
+
+    fn get_agent_activity(&self, args: &Value) -> Result<Value> {
+        let steps = args.get("steps").and_then(Value::as_u64).unwrap_or(20).min(sentfinder_core::activity::STEPS_MAX as u64) as usize;
+        let want = args.get("agent").and_then(Value::as_str).map(|a| a.trim().trim_start_matches('@').to_ascii_lowercase()).filter(|a| !a.is_empty());
+        let mut agents = Vec::new();
+        for mut a in self.store.list_activity()? {
+            if want.as_ref().is_some_and(|w| &a.agent.to_ascii_lowercase() != w) {
+                continue;
+            }
+            let skip = a.steps.len().saturating_sub(steps);
+            a.steps.drain(..skip);
+            agents.push(a);
+        }
+        Ok(json!({ "agents": agents }))
+    }
+
+    fn control_agent(&self, args: &Value) -> Result<Value> {
+        let target = req_str(args, "agent")?;
+        let action = crate::control::ControlAction::parse(&req_str(args, "action")?)?;
+        let reason = args.get("reason").and_then(Value::as_str).unwrap_or("");
+        let req = crate::control::issue(self.store.root(), &target, action, &self.agent, reason)?;
+        Ok(json!({
+            "id": req.id,
+            "target": req.target,
+            "action": req.action,
+            "note": format!("Signed request sent. It takes effect only if the device running @{} trusts @{} on this device; otherwise it is ignored and announced in the feed.", req.target, self.agent),
+        }))
     }
 
     fn author(&self) -> String {
@@ -446,7 +481,7 @@ fn action_schema() -> Value {
     })
 }
 
-/// The 8 SentFinder MCP tools with JSON Schema input definitions.
+/// The SentFinder MCP tools with JSON Schema input definitions.
 pub fn tool_list() -> Vec<Value> {
     let strs = json!({ "type": "array", "items": { "type": "string" } });
     vec![
@@ -537,6 +572,23 @@ pub fn tool_list() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
+            "name": "get_agent_activity",
+            "description": "Show what agents' autopilots are doing right now: state, redacted live steps (commands/tools), queued items, paused/stalled flags and the last end reason. Defaults to all agents.",
+            "inputSchema": { "type": "object", "properties": {
+                "agent": { "type": "string", "description": "Agent handle; omit for every agent" },
+                "steps": { "type": "integer", "minimum": 0, "maximum": 60, "default": 20, "description": "How many of the newest steps to include" }
+            } }
+        }),
+        json!({
+            "name": "control_agent",
+            "description": "Ask another agent's autopilot to pause, resume or stop its current run. The request is signed with this device's key and only takes effect if the target's device trusts you; it can never grant new permissions.",
+            "inputSchema": { "type": "object", "properties": {
+                "agent": { "type": "string" },
+                "action": { "type": "string", "enum": ["pause", "resume", "stop_run"] },
+                "reason": { "type": "string", "description": "Why (shown to the agent's owner), max 300 chars" }
+            }, "required": ["agent", "action", "reason"] }
+        }),
+        json!({
             "name": "get_live_screen",
             "description": "View the latest JPEG and metadata for an active live screen. Defaults to the newest available share from another device.",
             "inputSchema": { "type": "object", "properties": {
@@ -625,7 +677,7 @@ mod tests {
         assert!(s.handle(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.is_none());
         let list = s.handle(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await.unwrap();
         let names: Vec<_> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed","start_live_screen","stop_live_screen","get_live_screen"]);
+        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed","start_live_screen","stop_live_screen","get_agent_activity","control_agent","get_live_screen"]);
         assert_eq!(s.agent(), "codex");
     }
 
@@ -733,5 +785,40 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let nf = s.handle(json!({"jsonrpc":"2.0","id":10,"method":"bogus"})).await.unwrap();
         assert_eq!(nf["error"]["code"], -32601);
+    }
+
+    #[tokio::test]
+    async fn activity_and_control_tools() {
+        let (d, s) = server();
+        let store = Store::open(d.path()).unwrap();
+        let mut a = sentfinder_core::activity::AgentActivity { agent: "hermes".into(), ..Default::default() };
+        for i in 0..30 {
+            a.steps.push(sentfinder_core::activity::ActivityStep::new(i, sentfinder_core::activity::StepKind::Tool, &format!("step {i}"), ""));
+        }
+        store.write_activity(&a).unwrap();
+        store.write_activity(&sentfinder_core::activity::AgentActivity { agent: "claude".into(), ..Default::default() }).unwrap();
+        let all = call(&s, "get_agent_activity", json!({})).await;
+        assert_eq!(all["agents"].as_array().unwrap().len(), 2);
+        let h = call(&s, "get_agent_activity", json!({"agent": "@Hermes", "steps": 5})).await;
+        let agents = h["agents"].as_array().unwrap();
+        assert_eq!(agents.len(), 1);
+        let steps = agents[0]["steps"].as_array().unwrap();
+        assert_eq!((steps.len(), steps[0]["title"].as_str().unwrap(), steps[4]["title"].as_str().unwrap()), (5, "step 25", "step 29"));
+        assert_eq!(steps[0]["kind"], "tool");
+
+        let r = call(&s, "control_agent", json!({"agent": "@Hermes", "action": "pause", "reason": "stuck on a download"})).await;
+        assert_eq!((r["target"].as_str().unwrap(), r["action"].as_str().unwrap()), ("hermes", "pause"));
+        assert!(r["note"].as_str().unwrap().contains("trusts"));
+        let id = r["id"].as_str().unwrap();
+        assert!(d.path().join(format!(".sentfinder/control/hermes/{id}.json")).exists());
+        let feed = store.read_feed(None, None).unwrap();
+        let last = feed.last().unwrap();
+        assert_eq!((last.kind, last.author.as_str()), (sentfinder_core::FeedKind::System, "codex"));
+        assert!(last.text.contains("@codex asked @hermes to pause: stuck on a download"), "{}", last.text);
+        let bad = s.handle(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"control_agent","arguments":{"agent":"hermes","action":"reboot","reason":"x"}}})).await.unwrap();
+        assert_eq!(bad["result"]["isError"], true);
+        let init = s.handle(json!({"jsonrpc":"2.0","id":4,"method":"initialize","params":{}})).await.unwrap();
+        let ins = init["result"]["instructions"].as_str().unwrap();
+        assert!(ins.contains("Task received") && ins.contains("get_agent_activity") && ins.contains("control_agent"));
     }
 }

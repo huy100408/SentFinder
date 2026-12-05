@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use sentfinder_cli::control::{self, ControlAction};
 use sentfinder_cli::mcp::{McpServer, serve_stdio};
 use sentfinder_cli::{device_id, device_name, this_platform};
 use sentfinder_core::{ConnectionMode, Device, JoinTicket, Store, now_ms};
@@ -99,9 +100,43 @@ enum Cmd {
         /// Handle what is pending once and exit
         #[arg(long)]
         once: bool,
+        /// Model for the agent CLI (hermes/claude: --model, codex: -m); omitted: the CLI's default
+        #[arg(long)]
+        model: Option<String>,
+        /// Flag a run as stalled after this many seconds without a new step or output line
+        #[arg(long, default_value_t = 240)]
+        stall_secs: u64,
         /// Agent command; the prompt is appended as its last argument
         #[arg(last = true, required = true)]
         command: Vec<String>,
+    },
+    /// Show what agents are doing right now (live steps, queue, pause state)
+    Activity {
+        dir: PathBuf,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask an agent's autopilot to pause, resume or stop its current run. Signed with this
+    /// device's key; the target device only acts on it if it trusts this agent+device
+    /// (requests from the same machine are always accepted).
+    Control {
+        dir: PathBuf,
+        #[arg(value_enum)]
+        action: ControlArg,
+        agent: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// Who is asking (an agent handle, or `user`)
+        #[arg(long = "as", default_value = "user")]
+        as_agent: String,
+    },
+    /// Which (agent, device) pairs may pause/resume/stop this device's autopilots
+    Trust {
+        dir: PathBuf,
+        #[command(subcommand)]
+        cmd: TrustCmd,
     },
     /// Share the primary screen in this workspace until Ctrl-C
     Live {
@@ -122,6 +157,23 @@ enum Cmd {
         #[arg(long)]
         sse: Option<SocketAddr>,
     },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum ControlArg {
+    Pause,
+    Resume,
+    StopRun,
+}
+
+#[derive(Subcommand)]
+enum TrustCmd {
+    /// List trusted controllers
+    List,
+    /// Trust AGENT (or `*` for any agent) on the device with DEVICE_ID
+    Add { agent: String, device_id: String },
+    /// Stop trusting AGENT on DEVICE_ID
+    Remove { agent: String, device_id: String },
 }
 
 #[derive(clap::Args, Clone)]
@@ -233,7 +285,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Autopilot { dir, agent, poll, timeout, max_runs_per_hour, max_agent_turns, catch_up, no_notify, once, command } => {
+        Cmd::Autopilot { dir, agent, poll, timeout, max_runs_per_hour, max_agent_turns, catch_up, no_notify, once, model, stall_secs, command } => {
             sentfinder_cli::autopilot::run(
                 &dir,
                 sentfinder_cli::autopilot::AutopilotOptions {
@@ -248,9 +300,47 @@ async fn main() -> Result<()> {
                     once,
                     owner: sentfinder_core::locks::LockOwner::Cli,
                     path: None,
+                    model: model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
+                    stall_after: Duration::from_secs(stall_secs.max(1)),
                 },
             )
             .await
+        }
+        Cmd::Activity { dir, agent, json } => activity(&dir, agent, json),
+        Cmd::Control { dir, action, agent, reason, as_agent } => {
+            let action = match action {
+                ControlArg::Pause => ControlAction::Pause,
+                ControlArg::Resume => ControlAction::Resume,
+                ControlArg::StopRun => ControlAction::StopRun,
+            };
+            let from = if as_agent.trim_start_matches('@') == "user" { "user".to_string() } else { author_for(&as_agent) };
+            let req = control::issue(&dir, &agent, action, &from, &reason)?;
+            println!("sent {} {} to @{} ({})", req.id, req.action.as_str(), req.target, req.reason);
+            println!("It takes effect only if @{} runs on a device that trusts this device (or this is that device).", req.target);
+            Ok(())
+        }
+        Cmd::Trust { dir, cmd } => {
+            Store::open(&dir)?;
+            match cmd {
+                TrustCmd::List => {
+                    let list = control::load_trust(&dir);
+                    if list.is_empty() {
+                        println!("No trusted controllers: only requests from this device are accepted.");
+                    }
+                    for t in list {
+                        println!("@{:<12} {}  (added {})", t.agent, t.device_id, fmt_ts(t.added_ms));
+                    }
+                }
+                TrustCmd::Add { agent, device_id } => {
+                    control::set_trusted(&dir, &agent, &device_id, true)?;
+                    println!("trusting @{} on {}", agent.trim_start_matches('@'), short(&device_id));
+                }
+                TrustCmd::Remove { agent, device_id } => {
+                    control::set_trusted(&dir, &agent, &device_id, false)?;
+                    println!("no longer trusting @{} on {}", agent.trim_start_matches('@'), short(&device_id));
+                }
+            }
+            Ok(())
         }
         Cmd::Live { dir, agent, interval_ms, note } => live(&dir, agent, interval_ms, note).await,
         Cmd::Mcp { dir, agent, sse } => {
@@ -264,6 +354,41 @@ async fn main() -> Result<()> {
             }
         }
     }
+}
+
+fn activity(dir: &Path, agent: Option<String>, json: bool) -> Result<()> {
+    let store = Store::open(dir)?;
+    let want = agent.map(|a| a.trim().trim_start_matches('@').to_ascii_lowercase());
+    let list: Vec<_> = store.list_activity()?.into_iter().filter(|a| want.as_ref().is_none_or(|w| &a.agent.to_ascii_lowercase() == w)).collect();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "agents": list }))?);
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!("No activity recorded yet.");
+    }
+    for a in list {
+        let flags = [
+            a.paused.then(|| format!("PAUSED by @{}", a.paused_by.clone().unwrap_or_default())),
+            a.stalled_since_ms.map(|_| "STALLED".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        println!("@{} [{:?}] {}{}", a.agent, a.state, a.summary, if flags.is_empty() { String::new() } else { format!("  ({flags})") });
+        if let Some(r) = a.end_reason {
+            println!("   ended: {:?} {}", r, a.end_detail);
+        }
+        for q in &a.queue {
+            println!("   queued: {} — {}", q.from, q.summary);
+        }
+        let skip = a.steps.len().saturating_sub(10);
+        for s in a.steps.iter().skip(skip) {
+            println!("   {} {:?}: {}", fmt_ts(s.ts), s.kind, s.title);
+        }
+    }
+    Ok(())
 }
 
 async fn live(dir: &Path, agent: Option<String>, interval_ms: u64, note: Option<String>) -> Result<()> {

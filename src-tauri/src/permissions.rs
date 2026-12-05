@@ -15,6 +15,10 @@ pub struct Permission {
     pub granted: bool,
     pub required: bool,
     pub why: String,
+    /// Granted in System Settings after SentFinder started; the running process only sees it after
+    /// a restart (macOS caches Screen Recording per process).
+    #[serde(default)]
+    pub needs_restart: bool,
 }
 
 pub const SCREEN_RECORDING: &str = "screen_recording";
@@ -41,7 +45,78 @@ fn describe(id: &str, granted: bool, required: bool) -> Permission {
         ACCESSIBILITY => ("Accessibility", "Lets agents you authorize see and control apps on this Mac."),
         _ => ("Notifications", "Tells you when an agent is woken up, needs an approval, or finishes work."),
     };
-    Permission { id: id.into(), label: label.into(), granted, required, why: why.into() }
+    Permission { id: id.into(), label: label.into(), granted, required, why: why.into(), needs_restart: false }
+}
+
+/// Command-line flag that turns the app binary into a one-shot permission probe.
+pub const PROBE_ARG: &str = "--sf-permission-probe";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Probe {
+    pub screen_recording: bool,
+    pub accessibility: bool,
+}
+
+/// Entry point for the probe child: prints a fresh answer and returns `true` (the caller exits).
+/// A new process reads the current TCC database, so it sees grants made after the app started.
+pub fn run_probe_if_requested() -> bool {
+    if !std::env::args().skip(1).any(|a| a == PROBE_ARG) {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    let probe = Probe { screen_recording: mac::screen_recording_granted(), accessibility: mac::accessibility_granted() };
+    #[cfg(not(target_os = "macos"))]
+    let probe = Probe { screen_recording: true, accessibility: true };
+    println!("{}", serde_json::to_string(&probe).unwrap_or_default());
+    true
+}
+
+/// Parse the probe child's stdout (first JSON line wins).
+pub fn parse_probe(stdout: &str) -> Option<Probe> {
+    stdout.lines().find_map(|l| serde_json::from_str(l.trim()).ok())
+}
+
+/// Run the app binary as a probe with a timeout. `None` if it can't be run or answer in time.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn fresh_probe() -> Option<Probe> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().ok()?;
+    let mut child = Command::new(exe).arg(PROBE_ARG).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < Duration::from_secs(4) => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    parse_probe(&out)
+}
+
+/// Combine the in-process answer with a fresh probe: a grant only the probe sees means the
+/// permission is on but this process needs a restart to use it (Screen Recording). Accessibility
+/// takes effect live, so a probe-only grant there needs no restart.
+pub fn apply_probe(perms: &mut [Permission], probe: Option<Probe>) {
+    let Some(probe) = probe else { return };
+    for p in perms.iter_mut().filter(|p| !p.granted) {
+        let fresh = match p.id.as_str() {
+            SCREEN_RECORDING => probe.screen_recording,
+            ACCESSIBILITY => probe.accessibility,
+            _ => false,
+        };
+        if fresh {
+            p.granted = true;
+            p.needs_restart = p.id == SCREEN_RECORDING;
+        }
+    }
 }
 
 /// Screen Recording + Accessibility (the two the OS reports directly). Notifications are added
@@ -49,10 +124,14 @@ fn describe(id: &str, granted: bool, required: bool) -> Permission {
 pub fn system_permissions() -> Vec<Permission> {
     #[cfg(target_os = "macos")]
     {
-        vec![
+        let mut perms = vec![
             describe(SCREEN_RECORDING, mac::screen_recording_granted(), true),
             describe(ACCESSIBILITY, mac::accessibility_granted(), true),
-        ]
+        ];
+        if perms.iter().any(|p| !p.granted) {
+            apply_probe(&mut perms, fresh_probe());
+        }
+        perms
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -241,11 +320,26 @@ mod tests {
     fn permission_json_shape() {
         let p = describe(SCREEN_RECORDING, false, true);
         let v = serde_json::to_value(&p).unwrap();
-        for k in ["id", "label", "granted", "required", "why"] {
+        for k in ["id", "label", "granted", "required", "why", "needs_restart"] {
             assert!(v.get(k).is_some(), "{k}");
         }
         assert_eq!(v["id"], "screen_recording");
         assert_eq!(v["granted"], false);
+    }
+
+    #[test]
+    fn probe_grant_marks_screen_recording_for_restart() {
+        let mut perms = vec![describe(SCREEN_RECORDING, false, true), describe(ACCESSIBILITY, false, true), describe(NOTIFICATIONS, false, true)];
+        apply_probe(&mut perms, parse_probe("noise\n{\"screen_recording\":true,\"accessibility\":true}\n"));
+        assert!(perms[0].granted && perms[0].needs_restart);
+        assert!(perms[1].granted && !perms[1].needs_restart);
+        assert!(!perms[2].granted, "notifications are not probed");
+        let mut untouched = vec![describe(SCREEN_RECORDING, false, true)];
+        apply_probe(&mut untouched, None);
+        assert!(!untouched[0].granted && !untouched[0].needs_restart);
+        let mut denied = vec![describe(SCREEN_RECORDING, false, true)];
+        apply_probe(&mut denied, parse_probe(r#"{"screen_recording":false,"accessibility":false}"#));
+        assert!(!denied[0].granted);
     }
 
     #[test]

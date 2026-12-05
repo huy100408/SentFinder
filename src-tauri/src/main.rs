@@ -2,5 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if sentfinder_app_lib::run_permission_probe_if_requested() {
+        return;
+    }
     sentfinder_app_lib::run()
 }

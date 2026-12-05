@@ -991,6 +991,22 @@ pub fn local_device_id(root: &Path) -> Result<String> {
     Ok(load_or_create_secret(root)?.public().to_string())
 }
 
+/// Sign `msg` with this workspace folder's device key. Returns `(device_id, signature_hex)`;
+/// `device_id` is the iroh EndpointId (ed25519 public key) other devices verify against.
+pub fn sign_with_device_key(root: &Path, msg: &[u8]) -> Result<(String, String)> {
+    let key = load_or_create_secret(root)?;
+    Ok((key.public().to_string(), hex::encode(key.sign(msg).to_bytes())))
+}
+
+/// Check an ed25519 signature made by [`sign_with_device_key`]: `device_id` is the signer's
+/// EndpointId string. Any malformed input simply returns `false`.
+pub fn verify_device_sig(device_id: &str, msg: &[u8], sig_hex: &str) -> bool {
+    let Ok(public) = device_id.trim().parse::<EndpointId>() else { return false };
+    let Ok(bytes) = hex::decode(sig_hex.trim()) else { return false };
+    let Ok(sig) = iroh::Signature::try_from(bytes.as_slice()) else { return false };
+    public.verify(msg, &sig).is_ok()
+}
+
 pub async fn resolve_lan_code(code: &str, timeout: Duration) -> Result<JoinTicket> {
     crate::mdns::resolve_lan_code(code, timeout).await
 }
@@ -1001,6 +1017,27 @@ mod tests {
 
     fn e(p: &str, sha: &str, m: i64) -> ManifestEntry {
         ManifestEntry { rel_path: p.into(), sha256: sha.into(), size: 1, mtime_ms: m }
+    }
+
+    #[test]
+    fn device_signatures_roundtrip_and_reject_tampering() {
+        let dir = std::env::temp_dir().join(format!("sf-sig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (id, sig) = sign_with_device_key(&dir, b"hello").unwrap();
+        assert_eq!(id, local_device_id(&dir).unwrap());
+        assert!(verify_device_sig(&id, b"hello", &sig));
+        assert!(!verify_device_sig(&id, b"hellO", &sig));
+        let mut bad = sig.clone();
+        bad.replace_range(0..2, if &sig[0..2] == "00" { "01" } else { "00" });
+        assert!(!verify_device_sig(&id, b"hello", &bad));
+        assert!(!verify_device_sig("not-a-key", b"hello", &sig));
+        assert!(!verify_device_sig(&id, b"hello", "zz"));
+        let other = std::env::temp_dir().join(format!("sf-sig2-{}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        let (other_id, _) = sign_with_device_key(&other, b"x").unwrap();
+        assert!(!verify_device_sig(&other_id, b"hello", &sig));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

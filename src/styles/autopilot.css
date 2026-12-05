@@ -1,0 +1,106 @@
+/* Autopilot live coordination: activity steps/controls, per-agent options, trust checklist, run history, feed status chips.
+   Colours come only from the Sky Cloud / Midnight Finder tokens in tokens.css. */
+
+/* ───────── activity: banners, stalled badge, queue, end reason ───────── */
+.ac-banner { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 10px; border-radius: 12px; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.ac-banner svg { flex: none; margin-top: 2px; }
+.ac-banner-paused { background: color-mix(in srgb, var(--warn) 16%, var(--bg-elev)); color: var(--ink); }
+.ac-banner-paused svg { color: var(--warn); }
+.ac-card[data-paused="true"] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--warn) 45%, transparent); }
+.ac-stalled { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); font-size: 11.5px; font-weight: 700; }
+.ac-end { margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--bg-elev); color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.ac-end[data-reason="completed"] { color: var(--success); }
+.ac-end[data-reason="failed"], .ac-end[data-reason="spawn_error"], .ac-end[data-reason="timed_out"] { color: var(--danger); }
+.ac-end[data-reason="stopped"], .ac-end[data-reason="interrupted"] { color: var(--warn); }
+.ac-queue { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.ac-queue strong { font-size: 12px; }
+.ac-queue ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ac-queue li { min-width: 0; padding: 2px 8px; border-radius: 8px; background: var(--bg-elev); color: var(--muted); overflow-wrap: anywhere; }
+.ac-queue li small { font-size: 11px; }
+.ac-queue .ac-queue-more { background: none; }
+
+/* ───────── activity: live step list ───────── */
+.ac-steps {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  scroll-behavior: smooth;
+}
+.ac-step { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.45; }
+.ac-step-icon { display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.ac-step-body { display: flex; flex: 1 1 0; flex-direction: column; gap: 1px; min-width: 0; }
+.ac-step-text, .ac-step-detail, .ac-step-cmd { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.ac-step-text { color: var(--ink); }
+.ac-step-detail { color: var(--muted); font-size: 11.5px; }
+.ac-step-cmd { display: block; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 92%, var(--bg-elev)); color: color-mix(in srgb, var(--bg-elev) 90%, var(--accent-soft)); font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+[data-theme="midnight"] .ac-step-cmd { background: #060b15; color: #cfe3ff; }
+.ac-step-time { flex: none; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.ac-step[data-kind="error"] .ac-step-icon { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+.ac-step[data-kind="error"] .ac-step-text { color: var(--danger); }
+.ac-step[data-kind="control"] .ac-step-icon { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.ac-step[data-kind="finished"] .ac-step-icon { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+.ac-step[data-kind="received"] .ac-step-text, .ac-step[data-kind="started"] .ac-step-text, .ac-step[data-kind="output"] .ac-step-text { color: var(--muted); }
+
+/* ───────── activity: controls ───────── */
+.ac-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-controls .sv-btn { gap: 6px; }
+.ac-btn-stop { color: var(--danger); }
+.ac-btn-stop:hover:not(:disabled) { border-color: var(--danger); }
+
+/* ───────── autopilot settings: options, trust, history ───────── */
+.ap-row { flex-wrap: wrap; }
+.ap-opts { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.ap-opt { display: grid; flex: 1 1 160px; gap: 3px; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.ap-opt-min { flex: 0 1 140px; }
+.ap-opts .ap-err { flex: 1 1 100%; }
+.ap-sub { margin: -2px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ap-trust, .ap-history { min-width: 0; }
+.ap-checklist, .ap-runs { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ap-check { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--bubble); font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
+.ap-check input { flex: none; accent-color: var(--accent); }
+.ap-check small { color: var(--muted); font-size: 12px; }
+.ap-run { display: grid; gap: 3px; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--bubble); }
+.ap-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; }
+.ap-run-reason { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); font-size: 11px; font-weight: 700; }
+.ap-run[data-reason="completed"] .ap-run-reason { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+.ap-run[data-reason="failed"] .ap-run-reason, .ap-run[data-reason="timed_out"] .ap-run-reason, .ap-run[data-reason="spawn_error"] .ap-run-reason { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+.ap-run[data-reason="stopped"] .ap-run-reason, .ap-run[data-reason="interrupted"] .ap-run-reason { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.ap-run-meta { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ap-run-summary { margin: 0; font-size: 12.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-run-detail { color: var(--muted); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ───────── feed: receipt / run-status chips (System lines starting 📥 ▶ ⏸ ⏹ ⚠ 🚫) ───────── */
+.fd-item-chip { margin-top: -4px; }
+.fd-status-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fd-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-status-chip time { flex: none; font-size: 10.5px; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.fd-status-chip[data-tone="go"] { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.fd-status-chip[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 14%, transparent); color: color-mix(in srgb, var(--warn) 70%, var(--ink)); }
+.fd-status-chip[data-tone="stop"] { background: color-mix(in srgb, var(--danger) 10%, transparent); color: color-mix(in srgb, var(--danger) 75%, var(--ink)); }
+.fd-status-chip.fd-highlight { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-steps { scroll-behavior: auto; }
+}

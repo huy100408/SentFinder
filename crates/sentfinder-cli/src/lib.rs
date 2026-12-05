@@ -2,8 +2,10 @@
 //! and integration tests can reuse them.
 
 pub mod autopilot;
+pub mod control;
 pub mod mcp;
 pub mod sse;
+pub mod stream;
 
 use anyhow::Result;
 use sentfinder_core::Platform;

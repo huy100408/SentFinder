@@ -49,3 +49,14 @@ export function freshIds(known: ReadonlySet<string> | null, events: FeedEvent[],
   const added = events.filter((e) => !known.has(e.id));
   return added.length > maxBatch ? new Set<string>() : new Set(added.map((e) => e.id));
 }
+
+export type ChipTone = "info" | "go" | "warn" | "stop";
+// System lines the autopilot posts as receipts / run status: 📥 received, ▶ started, ⏸ paused, ⏹ stopped, ⚠ stalled/ended, 🚫 ignored.
+const CHIP_PREFIXES: ReadonlyArray<readonly [string, ChipTone]> = [["📥", "info"], ["▶", "go"], ["⏸", "warn"], ["⏹", "stop"], ["⚠", "warn"], ["🚫", "stop"]];
+
+/** Tone for a System event that should render as a compact one-line status chip; null for ordinary System cards. */
+export function statusChip(event: Pick<FeedEvent, "kind" | "text">): ChipTone | null {
+  if (event.kind !== "system") return null;
+  const text = event.text.trimStart();
+  return CHIP_PREFIXES.find(([prefix]) => text.startsWith(prefix))?.[1] ?? null;
+}
