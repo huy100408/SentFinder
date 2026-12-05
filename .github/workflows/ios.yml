@@ -1,0 +1,70 @@
+name: iOS
+
+# Builds an UNSIGNED iPhone app (SentFinder-ios-unsigned.ipa) for sideloading with
+# AltStore / SideStore / Sideloadly (they re-sign it with the user's own Apple ID).
+#  - workflow_call: used by release.yml on version tags.
+#  - workflow_dispatch: manual run from the default branch.
+#  - push to ci/ios-*: scratch branches used to iterate on this job without a tag.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: ['ci/ios-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ios
+      - run: npm ci
+
+      - name: Tools
+        run: |
+          brew install xcodegen || true
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Generate the Xcode project
+        run: |
+          npx tauri ios init --ci
+          ls -la src-tauri/gen/apple
+          cat src-tauri/gen/apple/project.yml
+
+      - name: Build unsigned IPA
+        shell: bash
+        run: bash scripts/build-ios-ipa.sh
+
+      - name: Verify IPA
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum -c SentFinder-ios-unsigned.ipa.sha256 2>/dev/null || shasum -a 256 -c SentFinder-ios-unsigned.ipa.sha256
+          unzip -l SentFinder-ios-unsigned.ipa | tee ipa-listing.txt
+          grep -q 'Payload/SentFinder.app/Info.plist' ipa-listing.txt
+          grep -Eq 'Payload/SentFinder.app/(SentFinder|sentfinder-app)$' ipa-listing.txt
+          rm ipa-listing.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentfinder-ios
+          path: release-assets/*
+          if-no-files-found: error

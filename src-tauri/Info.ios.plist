@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Merged into the iPhone app's Info.plist by the Tauri CLI. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>SentFinder finds and syncs with your other devices on the same Wi-Fi network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_sentfinder._udp</string>
+  </array>
+  <key>NSCameraUsageDescription</key>
+  <string>SentFinder scans the QR code on your computer to join a workspace.</string>
+  <key>UIRequiresFullScreen</key>
+  <false/>
+</dict>
+</plist>
