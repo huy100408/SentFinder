@@ -39,7 +39,7 @@ jobs:
 
       - name: Tools
         run: |
-          brew install xcodegen || true
+          command -v xcodegen || brew install xcodegen
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
@@ -55,18 +55,14 @@ jobs:
       - name: Verify IPA
         shell: bash
         run: |
-          cd release-assets
-          sha256sum -c SentFinder-ios-unsigned.ipa.sha256 2>/dev/null || shasum -a 256 -c SentFinder-ios-unsigned.ipa.sha256
-          unzip -l SentFinder-ios-unsigned.ipa | tee ipa-listing.txt
-          grep -q 'Payload/SentFinder.app/Info.plist' ipa-listing.txt
-          grep -Eq 'Payload/SentFinder.app/(SentFinder|sentfinder-app)$' ipa-listing.txt
-          rm ipa-listing.txt
-          mkdir x && unzip -q SentFinder-ios-unsigned.ipa 'Payload/SentFinder.app/Info.plist' -d x
-          plutil -p x/Payload/SentFinder.app/Info.plist | grep -E 'CFBundle(Identifier|ShortVersionString|Executable)|NSLocalNetwork|NSCamera|MinimumOSVersion'
-          rm -rf x
+          python3 -m unittest discover -s scripts -p test_verify_ios_ipa.py
+          (cd release-assets && shasum -a 256 -c SentFinder-ios-unsigned.ipa.sha256)
+          python3 scripts/verify_ios_ipa.py release-assets/SentFinder-ios-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: sentfinder-ios
-          path: release-assets/*
+          path: |
+            release-assets/SentFinder-ios-unsigned.ipa
+            release-assets/SentFinder-ios-unsigned.ipa.sha256
           if-no-files-found: error
