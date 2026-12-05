@@ -1,0 +1,19 @@
+.sf-device-drop-tools { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+[data-drop-hover="true"] { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.sf-device-drop-dialog, .sf-device-drop-dialog label, .sf-device-drop-settings { display: grid; gap: 8px; min-width: 0; }
+.sf-device-drop-dialog { gap: 12px; }
+.sf-device-drop-dialog p { margin: 0; color: var(--muted); }
+.sf-device-drop-dialog p.sf-device-drop-error { color: var(--danger); }
+.sf-device-drop-dialog select, .sf-device-drop-dialog input[type="text"] {
+  width: 100%; min-width: 0; padding: 8px 10px;
+  color: var(--ink); background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px;
+}
+.sf-device-drop-dialog .sf-device-drop-check { display: flex; align-items: baseline; gap: 8px; }
+.sf-device-drop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sf-device-drop-key { display: block; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.sf-device-drop-settings { border: 1px solid var(--border); padding: 10px; border-radius: 10px; }
+.sf-device-drop-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; max-height: 9rem; overflow: auto; }
+.sf-device-drop-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.sf-device-drop-list li > div { min-width: 0; }
+.sf-device-drop-progress { display: grid; gap: 4px; color: var(--muted); overflow-wrap: anywhere; }
+.sf-device-drop-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }

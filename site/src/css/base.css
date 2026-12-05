@@ -57,6 +57,9 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2.5px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 
 /* ---------- layout ---------- */
+/* ScrollTrigger writes inline pixel widths while pinned. Keep old desktop widths from
+   expanding the viewport when a browser narrows before the pin has been refreshed. */
+.pin-spacer, .pin-spacer > :first-child { max-width: 100% !important; }
 .sf-section { position: relative; padding-block: var(--section-y); }
 .sf-container { width: 100%; max-width: calc(var(--container) + var(--gutter) * 2); margin-inline: auto; padding-inline: var(--gutter); }
 .sf-night { background: var(--night); color: var(--night-ink); --muted: var(--night-muted); --line: var(--night-line); }

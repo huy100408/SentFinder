@@ -18,10 +18,17 @@ import { isActive, normalizeHandle, presetFor, useActivity, useAutopilots } from
 import { Composer } from "./components/Composer";
 
 import { RulesEditor } from "./components/RulesEditor";
+import { Schedules } from "./components/Schedules";
 import { PipelineBuilder } from "./components/PipelineBuilder";
 import { QuickDrop } from "./components/QuickDrop";
+import { DeviceDrop } from "./components/DeviceDrop";
+import { NotificationApprovalListener } from "./components/ApprovalNotifications";
+import { isMobileUi } from "./mobile/platform";
+import { VoiceSummaryPlayer } from "./components/VoiceSummaryPlayer";
 
+const Companion = lazy(() => import("./mobile/Companion").then(mod => ({ default: mod.Companion })));
 const Feed = lazy(() => import("./components/Feed").then((mod) => ({ default: mod.Feed })));
+const Statistics = lazy(() => import("./components/Statistics").then((mod) => ({ default: mod.Statistics })));
 const LilFinderPanel = lazy(() => import("./components/LilFinderPanel").then((mod) => ({ default: mod.LilFinderPanel })));
 const LiveScreens = lazy(() => import("./components/LiveScreens").then((mod) => ({ default: mod.LiveScreens })));
 
@@ -37,8 +44,12 @@ function isQuickDropWindow(): boolean {
 
 
 export function App() {
+  const companion = import.meta.env.VITE_SENTFINDER_IOS === "1" || import.meta.env.TAURI_ENV_PLATFORM === "ios"
+    || (!api.isTauri() && isMobileUi());
   return <MotionConfig reducedMotion="user" transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-    {isQuickDropWindow() ? <QuickDrop /> : <MainApp />}
+    {isQuickDropWindow() ? <QuickDrop /> : companion
+      ? <Suspense fallback={<p role="status">Loading SentFinder…</p>}><Companion /></Suspense>
+      : <><MainApp /><NotificationApprovalListener /></>}
   </MotionConfig>;
 }
 
@@ -194,10 +205,15 @@ function MainApp() {
       <Header state={state} theme={theme} setTheme={setTheme} panel={panel} onPanel={toggle} onSecurity={setWorkspace} onError={notify} thinking={thinking} activeAgents={activity.filter(isActive).length} />
       <UpdateBanner notify={notify} />
       <div className="sf-main-content">
-        <div className="sf-channel">
+        {panel === "statistics" && <Suspense fallback={<div className="sf-feed-loading" role="status">Opening statistics…</div>}>
+          <Statistics key={`stats-${id}`} workspaceId={id} />
+        </Suspense>}
+        <div className="sf-channel" hidden={panel === "statistics"}>
           <div className="sf-ambient" aria-hidden><i /><i /><i /></div>
           <div className="sf-channel-bar">
             <span className="sf-channel-name"><i className="sf-dot sf-dot-ok sf-dot-pulse" aria-hidden /> Crew feed</span>
+            {api.isTauri() && <DeviceDrop key={id} workspaceId={id} localDeviceId={state.this_device_id}
+              devices={state.workspace.devices} agents={state.workspace.agents.map(a => a.handle)} notify={notify} />}
           </div>
           <Suspense fallback={<div className="sf-feed-loading" role="status">Opening the crew feed…</div>}>
             <Feed key={`feed-${id}`} events={events} state={state} highlightId={highlight} onOpenLive={() => setPanel("live")} onError={(msg) => notify(msg, "error")} />
@@ -211,15 +227,17 @@ function MainApp() {
             thinking={thinking} finderOpen={panel === "finder"} onOpenFinder={(tab) => { setFinderTab(tab); setPanel("finder"); }} onScrollToEvent={(eid) => setHighlight(eid)} />
         </div>
         <Suspense fallback={null}><AnimatePresence initial={false} mode="wait">
-          {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
-          {panel === "settings" && <AppSettings theme={theme} setTheme={setTheme} onClose={() => setPanel(null)} openAgents={() => setAutopilotOpen({ prefill: null })} notify={notify} />}
+          {panel === "finder" && <LilFinderPanel key={`finder-${id}`} workspaceId={id} agents={state.workspace.agents.map((agent) => agent.handle)} onClose={() => setPanel(null)} onThinking={setThinking} notify={notify} initialTab={finderTab} />}
+          {panel === "settings" && <AppSettings key={`settings-${id}`} workspaceId={id} theme={theme} setTheme={setTheme} onClose={() => setPanel(null)} openAgents={() => setAutopilotOpen({ prefill: null })} notify={notify} />}
           {panel === "activity" && <ActivityPanel key={`activity-${id}`} activity={activity} workspaceId={id} notify={notify} onClose={() => setPanel(null)} onOpenEvent={(eid) => setHighlight(eid)} />}
           {panel === "live" && <LiveScreens key={`live-${id}`} workspaceId={id} deviceId={state.this_device_id} onClose={() => setPanel(null)} notify={notify} />}
         </AnimatePresence></Suspense>
       </div>
     </main>
+    <VoiceSummaryPlayer workspaces={workspaces.map((workspace) => workspace.id)} notify={notify} />
     <AutopilotSettings key={`autopilot-${id}`} open={!!autopilotOpen} onClose={() => setAutopilotOpen(null)} workspaceId={id} autopilots={pilots.autopilots} clis={pilots.clis} refresh={pilots.refresh} prefillAgent={autopilotOpen?.prefill} notify={notify} agents={state.workspace.agents} devices={devices} thisDeviceId={state.this_device_id} />
     <RulesEditor key={`rules-${id}`} workspaceId={id} rules={state.rules} open={panel === "rules"} onClose={() => setPanel(null)} />
+    <Schedules key={`schedules-${id}`} workspaceId={id} agents={state.workspace.agents.map((agent) => agent.handle)} open={panel === "schedules"} onClose={() => setPanel(null)} />
     <PipelineBuilder key={`pipes-${id}`} workspaceId={id} pipelines={state.pipelines} open={panel === "pipelines"} onClose={() => setPanel(null)} />
     <AnimatePresence>{toast && <motion.div key="toast" className={`sf-toast ${toast.kind === "error" ? "sf-toast-error" : ""}`} role={toast.kind === "error" ? "alert" : "status"} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }} transition={{ type: "spring", stiffness: 460, damping: 30 }}>
       {toast.kind === "error" ? <CircleAlert size={16} /> : <Check size={16} />} {toast.text}

@@ -165,12 +165,51 @@ pub struct FeedEvent {
     pub report_path: Option<String>,
 }
 
+const DEVICE_TASK_CREATED_PREFIX: &str = "device-task-created-";
+
+impl FeedEvent {
+    /// Marks the version-compatible route; `device_id` remains the sender's device.
+    pub fn is_device_task_created(&self) -> bool {
+        self.kind == FeedKind::TaskCreated && self.id.starts_with(DEVICE_TASK_CREATED_PREFIX)
+    }
+
+    /// Check the address before the task file arrives. This does not authenticate the
+    /// sender or authorize dispatch: the task record must also agree with the event.
+    pub fn targets_device_task(&self, agent: &str, device_id: &str) -> bool {
+        self.is_device_task_created()
+            && !device_id.is_empty()
+            && self.mentions.is_empty()
+            && self.to_agents.is_empty()
+            && self.approval_id.is_none()
+            && self.pipeline_run_id.is_none()
+            && self.report_path.is_none()
+            && self
+                .task_id
+                .as_ref()
+                .is_some_and(|id| self.id == Self::device_task_created_id(id, agent, device_id))
+    }
+
+    pub(crate) fn device_task_created_id(task_id: &str, agent: &str, device_id: &str) -> String {
+        let agent = agent.trim().trim_start_matches('@').to_ascii_lowercase();
+        // Encode each address component separately. The existing string event ID is
+        // round-tripped by legacy peers (unlike new fields on their FeedEvent struct).
+        let address =
+            serde_json::to_vec(&(task_id, agent, device_id)).expect("serializing strings");
+        format!(
+            "{DEVICE_TASK_CREATED_PREFIX}{}",
+            crate::util::sha256_hex(&address)
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
     pub title: String,
     pub description: String,
     pub assigned_to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_device_id: Option<String>,
     pub created_by: String,
     pub status: TaskStatus,
     pub handoff_report: Option<String>,
@@ -342,6 +381,31 @@ mod tests {
             serde_json::to_string(&ActionKind::ShellCommand).unwrap(),
             "\"shell_command\""
         );
+    }
+
+    #[test]
+    fn device_task_wire_address_is_exact_without_legacy_handle_wake() {
+        let wire = serde_json::json!({
+            "id": "device-task-created-6d48d3dfda694bf3b1b44b6659afaf2185ab25e63288e9ee4dde72ab26e49352",
+            "ts": 123,
+            "kind": "task_created",
+            "author": "user",
+            "device_id": "sender-device",
+            "text": "Review @hermes",
+            "mentions": [],
+            "to_agents": [],
+            "attachments": [],
+            "task_id": "t-deadbeef",
+            "approval_id": null,
+            "pipeline_run_id": null,
+            "report_path": null,
+        });
+        let event: FeedEvent = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+        assert!(event.targets_device_task("@Hermes", "right-device"));
+        assert!(!event.targets_device_task("hermes", "sender-device"));
+        assert!(!event.targets_device_task("other", "right-device"));
+        assert!(event.mentions.is_empty() && event.to_agents.is_empty());
     }
 
     #[test]

@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   test: {
     environment: "jsdom",
+    // The static site uses Node's test runner and has its own CI step.
+    include: ["src/**/*.{test,spec}.{ts,tsx}"],
     globals: false,
     setupFiles: ["./src/test-setup.ts"],
   },

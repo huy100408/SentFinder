@@ -124,6 +124,18 @@ impl McpServer {
             "get_live_screen" => return self.get_live_screen(args).unwrap_or_else(tool_error),
             "get_agent_activity" => self.get_agent_activity(&args),
             "control_agent" => self.control_agent(&args),
+            "steer_agent" => self.engine_control(&args, crate::control::ControlAction::Steer),
+            "handoff_task" => self.engine_control(&args, crate::control::ControlAction::Handoff),
+            "schedule_task" => {
+                let (store, here, author) = (self.store.clone(), self.device_id.clone(), self.author());
+                tokio::task::spawn_blocking(move || crate::scheduler::mcp_schedule_task(&store, &here, &author, &args))
+                    .await.map_err(anyhow::Error::from).and_then(|result| result)
+            }
+            "list_schedules" => {
+                let (store, here) = (self.store.clone(), self.device_id.clone());
+                tokio::task::spawn_blocking(move || crate::scheduler::mcp_list_schedules(&store, &here))
+                    .await.map_err(anyhow::Error::from).and_then(|result| result)
+            }
             other => Err(anyhow!("unknown tool: {other}")),
         };
         match out {
@@ -227,6 +239,18 @@ impl McpServer {
             "action": req.action,
             "note": format!("Signed request sent. It takes effect only if the device running @{} trusts @{} on this device; otherwise it is ignored and announced in the feed.", req.target, self.agent),
         }))
+    }
+
+    fn engine_control(&self, args: &Value, action: crate::control::ControlAction) -> Result<Value> {
+        let agent = req_str(args, "agent")?;
+        let (text, to) = match action {
+            crate::control::ControlAction::Steer => (req_str(args, "text")?, String::new()),
+            crate::control::ControlAction::Handoff => (String::new(), req_str(args, "to")?),
+            _ => unreachable!("not a v0.4 engine control"),
+        };
+        let note = args.get("note").and_then(Value::as_str).unwrap_or("");
+        let req = crate::control::issue_ext(self.store.root(), &agent, action, &self.agent, note, &text, &to)?;
+        Ok(json!({"id": req.id, "target": req.target, "action": req.action, "note": "Signed request sent, not yet applied."}))
     }
 
     fn author(&self) -> String {
@@ -388,7 +412,7 @@ impl McpServer {
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30) as usize;
         let since = args.get("since").and_then(Value::as_i64);
         if args.get("only_mine").and_then(Value::as_bool).unwrap_or(false) {
-            let (events, tasks) = self.store.inbox(&self.agent)?;
+            let (events, tasks) = self.store.inbox_for_device(&self.agent, &self.device_id)?;
             let events: Vec<_> = events
                 .into_iter()
                 .filter(|e| since.map(|s| e.ts > s).unwrap_or(true))
@@ -484,7 +508,7 @@ fn action_schema() -> Value {
 /// The SentFinder MCP tools with JSON Schema input definitions.
 pub fn tool_list() -> Vec<Value> {
     let strs = json!({ "type": "array", "items": { "type": "string" } });
-    vec![
+    let mut tools = vec![
         json!({
             "name": "list_agents",
             "description": "List the agents in this SentFinder workspace with their device, platform, connection and status.",
@@ -589,13 +613,25 @@ pub fn tool_list() -> Vec<Value> {
             }, "required": ["agent", "action", "reason"] }
         }),
         json!({
+            "name": "steer_agent",
+            "description": "Send a signed steering note. A running agent may resume its current CLI session at the next step; otherwise the note is queued.",
+            "inputSchema": { "type": "object", "properties": {"agent": {"type":"string"}, "text": {"type":"string","maxLength":2000}}, "required": ["agent", "text"] }
+        }),
+        json!({
+            "name": "handoff_task",
+            "description": "Ask an autopilot to stop its current run and reassign its request. The source device must trust the issuer and explicitly trust the registered destination agent/device pair.",
+            "inputSchema": { "type": "object", "properties": {"agent":{"type":"string"},"to":{"type":"string"},"note":{"type":"string","maxLength":300}}, "required": ["agent", "to"] }
+        }),
+        json!({
             "name": "get_live_screen",
             "description": "View the latest JPEG and metadata for an active live screen. Defaults to the newest available share from another device.",
             "inputSchema": { "type": "object", "properties": {
                 "device": { "type": "string", "description": "Device ID or name (case-insensitive)" }
             } }
         }),
-    ]
+    ];
+    tools.extend(crate::scheduler::tool_defs());
+    tools
 }
 
 /// Run the MCP server over stdio (newline-delimited JSON-RPC).
@@ -677,8 +713,26 @@ mod tests {
         assert!(s.handle(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.is_none());
         let list = s.handle(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await.unwrap();
         let names: Vec<_> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed","start_live_screen","stop_live_screen","get_agent_activity","control_agent","get_live_screen"]);
+        assert_eq!(names, ["list_agents","send_message","assign_task","complete_task_with_handoff","send_image","request_approval","trigger_pipeline","read_workspace_feed","start_live_screen","stop_live_screen","get_agent_activity","control_agent","steer_agent","handoff_task","get_live_screen","schedule_task","list_schedules"]);
         assert_eq!(s.agent(), "codex");
+    }
+
+    #[tokio::test]
+    async fn schedule_mcp_round_trip_only_saves_a_draft() {
+        let (dir, s) = server();
+        let draft = call(&s, "schedule_task", json!({
+            "name": "Daily check", "cron": "0 9 * * *", "to": ["@Codex"],
+            "text": "Read the status", "kind": "task", "enabled": true
+        })).await;
+        let saved = &draft["schedule"];
+        assert_eq!(saved["enabled"], false);
+        assert_eq!(saved["approved_here"], false);
+        assert_eq!(saved["to"], json!(["codex"]));
+        assert_eq!(call(&s, "list_schedules", json!({})).await["schedules"], json!([saved]));
+        let store = Store::open(dir.path()).unwrap();
+        let id = saved["id"].as_str().unwrap();
+        assert!(sentfinder_core::schedule::run_now(&store, &s.device_id, id, now_ms()).is_err());
+        assert!(store.list_tasks().unwrap().is_empty());
     }
 
     #[tokio::test]

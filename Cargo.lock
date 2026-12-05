@@ -5672,11 +5672,12 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "sentfinder-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "arboard",
  "base64 0.22.1",
+ "mac-notification-sys",
  "png",
  "qrcode",
  "sentfinder-cli",
@@ -5693,6 +5694,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
  "tempfile",
  "tokio",
  "tracing",
@@ -5701,7 +5703,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5723,9 +5725,10 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "data-encoding",
  "dirs 7.0.0",
  "hex",
@@ -5740,7 +5743,7 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-live"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "image",
@@ -5754,17 +5757,19 @@ dependencies = [
 
 [[package]]
 name = "sentfinder-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
+ "curve25519-dalek",
  "hex",
  "hmac",
  "iroh",
  "mdns-sd",
  "notify",
  "rand 0.9.5",
+ "ring",
  "sentfinder-core",
  "sentfinder-net",
  "serde",

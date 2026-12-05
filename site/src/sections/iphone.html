@@ -1,0 +1,56 @@
+<section id="iphone" class="sf-section iphone" aria-labelledby="iphone-title">
+  <div class="sf-container iphone-grid">
+    <div class="iphone-copy">
+      <p class="sf-eyebrow" data-reveal>v0.4.0 · iPhone</p>
+      <h2 class="sf-h2 iphone-title" id="iphone-title" data-reveal>Your crew, <span class="sf-grad-text">in your pocket.</span></h2>
+      <p class="sf-lead" data-reveal>The iPhone companion joins your workspace as its own device, so you can read the feed, decide on approval requests or send a quick steering note. The agents still run on your computers.</p>
+
+      <ul class="iphone-can" data-reveal>
+        <li>Feed and composer</li>
+        <li>Live activity and queue</li>
+        <li>Approve / Deny</li>
+        <li>Pause, resume, stop, steer</li>
+        <li>Statistics (read-only)</li>
+      </ul>
+
+      <div class="iphone-honest" data-reveal>
+        <h3>What it is not</h3>
+        <ul>
+          <li><strong>Sideloading only.</strong> Once the unsigned <code>.ipa</code> is published, you'll sign it with your own Apple ID. It isn't an App Store app.</li>
+          <li><strong>No agents run on the phone</strong>, and there is no live screen sharing from it.</li>
+          <li><strong>No push service.</strong> Local notifications are intended for while the app is open or briefly in the background.</li>
+        </ul>
+      </div>
+
+      <h3 id="iphone-sideload" class="sf-h3" data-reveal>Sideloading steps</h3>
+      <ol class="iphone-steps" data-reveal>
+        <li><b>Get the IPA once published.</b> Look for <code>SentFinder-ios-unsigned.ipa</code> in GitHub Releases (iOS 15 or later).</li>
+        <li><b>Sideload it</b> with <a href="https://altstore.io" target="_blank" rel="noopener">AltStore</a>, <a href="https://sidestore.io" target="_blank" rel="noopener">SideStore</a> or <a href="https://sideloadly.io" target="_blank" rel="noopener">Sideloadly</a>. They sign it with your Apple ID.</li>
+        <li><b>Re-sign every 7 days</b> with a free Apple ID. On iOS 16 and later, turn on Developer Mode if required by your sideloading tool.</li>
+        <li><b>Join</b> by scanning the QR from the desktop app, or type the join code.</li>
+      </ol>
+      <div class="iphone-ctas" data-reveal>
+        <a class="sf-btn sf-btn--primary sf-btn--lg" href="#download" data-plat-link="ios">Check iPhone availability</a>
+      </div>
+    </div>
+
+    <div class="iphone-stage" data-phone aria-hidden="true">
+      <span class="iphone-glow"></span>
+      <div class="iphone-phone">
+        <span class="iphone-notch"></span>
+        <div class="iphone-screen">
+          <div class="iphone-bar"><img src="assets/lil-finder.png" alt="" width="569" height="539" loading="lazy" decoding="async"><b>Crew · Preview</b><span class="iphone-dot"></span></div>
+          <div class="iphone-msg iphone-msg--in" data-bub><b>@hermes-mac</b>Build is green. Need to run <code>npm publish</code>.</div>
+          <div class="iphone-card" data-bub>
+            <p class="iphone-card__t">Approval needed</p>
+            <p class="iphone-card__c"><code>npm publish</code></p>
+            <div class="iphone-card__row"><span class="iphone-btn iphone-btn--no">Deny</span><span class="iphone-btn iphone-btn--yes" data-approve>Approve</span></div>
+          </div>
+          <div class="iphone-msg iphone-msg--sys" data-bub>📥 Task received — working on it now</div>
+          <div class="iphone-act" data-bub><span class="iphone-live"></span><code>$ npm test</code><em>Pause · Stop · Steer</em></div>
+          <div class="iphone-tabs"><span class="is-on">Feed</span><span>Activity</span><span>Stats</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -25,9 +25,10 @@ use sentfinder_core::activity::{
     program_name, truncate_chars,
 };
 use sentfinder_core::locks::{LockOwner, autopilot_lock_path, try_acquire};
+use sentfinder_core::usage::{self, Usage};
 use sentfinder_core::{FeedEvent, FeedKind, Store, atomic_write, now_ms};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -89,6 +90,12 @@ pub struct Cursor {
     /// Timestamps (ms) of wake-ups in the last 24 h (the activity "runs today" counter).
     #[serde(default)]
     pub runs_24h: VecDeque<i64>,
+    /// A handoff's task file and feed event can sync in either order. Set the initial backlog
+    /// cutoff once, then track these tasks by id instead of the ordinary feed timestamp.
+    #[serde(default)]
+    device_task_floor: Option<i64>,
+    #[serde(default)]
+    received_device_tasks: BTreeSet<String>,
 }
 
 pub fn cursor_path(root: &Path, agent: &str) -> PathBuf {
@@ -135,16 +142,40 @@ fn wakes(kind: &FeedKind) -> bool {
 pub fn pending(store: &Store, agent: &str, c: &Cursor) -> Result<Vec<FeedEvent>> {
     let me = norm(agent);
     let (events, _) = store.inbox(&me)?;
-    Ok(events
+    Ok(pending_events(events, &me, c))
+}
+
+fn pending_for_device(store: &Store, me: &str, device: &str, c: &Cursor) -> Result<Vec<FeedEvent>> {
+    let (events, _) = store.inbox_for_device(me, device)?;
+    Ok(pending_events(events, me, c))
+}
+
+fn pending_events(events: Vec<FeedEvent>, me: &str, c: &Cursor) -> Vec<FeedEvent> {
+    let mut seen_in_batch = BTreeSet::new();
+    events
         .into_iter()
         .filter(|e| norm(&e.author) != me && norm(&e.author) != "sentfinder")
         .filter(|e| wakes(&e.kind))
-        .filter(|e| e.ts > c.since_ts || (e.ts == c.since_ts && !c.handled_at_since.contains(&e.id)))
-        .collect())
+        .filter(|e| {
+            if e.is_device_task_created() {
+                return e.ts > c.device_task_floor.unwrap_or(c.since_ts)
+                    && e.task_id.as_ref().is_some_and(|id| {
+                        !c.received_device_tasks.contains(id) && seen_in_batch.insert(id.clone())
+                    });
+            }
+            e.ts > c.since_ts || (e.ts == c.since_ts && !c.handled_at_since.contains(&e.id))
+        })
+        .collect()
 }
 
 pub fn advance(c: &mut Cursor, handled: &[FeedEvent]) {
     for e in handled {
+        if e.is_device_task_created() {
+            if let Some(id) = &e.task_id {
+                c.received_device_tasks.insert(id.clone());
+            }
+            continue;
+        }
         if e.ts > c.since_ts {
             c.since_ts = e.ts;
             c.handled_at_since.clear();
@@ -310,11 +341,15 @@ pub struct AgentRun<'a> {
     pub path: Option<&'a str>,
 }
 
-fn build_command(run: &AgentRun, program: &str, pre: &[&str], args: &[String], log: &std::fs::File) -> Result<tokio::process::Command> {
+fn build_command(run: &AgentRun, program: &Path, args: &[String], log: &std::fs::File) -> Result<tokio::process::Command> {
     let mut c = tokio::process::Command::new(program);
-    c.args(pre)
-        .args(args)
-        .arg(run.prompt)
+    // Windows batch files cannot accept multi-line arguments. Invoke the resolved script
+    // directly so std applies its batch escaping, never build a `cmd /C` command string.
+    let batch = cfg!(windows) && program.extension().and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let prompt = if batch { std::borrow::Cow::Owned(run.prompt.replace(['\r', '\n'], " ")) } else { std::borrow::Cow::Borrowed(run.prompt) };
+    c.args(args)
+        .arg(prompt.as_ref())
         .current_dir(run.root)
         .env("SENTFINDER_AGENT", norm(run.agent))
         .env("SENTFINDER_WORKSPACE", run.root)
@@ -334,15 +369,19 @@ fn spawn_agent(run: &AgentRun, log_file: &Path) -> Result<tokio::process::Child>
     let (prog, args) = run.command.split_first().context("autopilot needs a command after `--`")?;
     std::fs::create_dir_all(log_file.parent().expect("local dir"))?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_file)?;
-    let mut cmd = build_command(run, prog, &[], args, &log)?;
+    let program = Path::new(prog);
+    let mut cmd = build_command(run, program, args, &log)?;
     match cmd.spawn() {
         Ok(c) => Ok(c),
-        // Windows: npm-style shims (`claude.cmd`, `codex.cmd`) are not .exe files.
-        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound => {
-            let mut c = build_command(run, "cmd", &["/D", "/C", prog], args, &log)?;
-            c.spawn().with_context(|| format!("could not start `{prog}`"))
+        #[cfg(windows)]
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && program.extension().is_none() => {
+            let search = run.path.map(std::ffi::OsString::from).or_else(|| std::env::var_os("PATH"));
+            let dirs = search.as_ref().into_iter().flat_map(std::env::split_paths).filter(|p| p.is_absolute());
+            let shim = dirs.flat_map(|dir| [dir.join(program).with_extension("cmd"), dir.join(program).with_extension("bat")])
+                .find(|p| p.is_file()).with_context(|| format!("could not start `{}`", program_name(prog)))?;
+            build_command(run, &shim, args, &log)?.spawn().with_context(|| format!("could not start `{}`", program_name(prog)))
         }
-        Err(e) => Err(e).with_context(|| format!("could not start `{prog}`")),
+        Err(e) => Err(e).with_context(|| format!("could not start `{}`", program_name(prog))),
     }
 }
 
@@ -515,6 +554,45 @@ pub fn agent_command(command: &[String], model: Option<&str>, stream: bool) -> (
     (out, fmt)
 }
 
+fn valid_session(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 200 && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn safe_model(name: &str) -> Option<String> {
+    let model = clean_text(name.trim().rsplit('/').next()?, 80, false);
+    valid_session(&model).then_some(model)
+}
+
+/// Keep the original executable, working directory and options (including tool restrictions).
+/// Don't rewrite an explicit resume/fork selector: queue the note rather than risk a different session.
+fn resume_command(command: &[String], session: &str) -> Option<Vec<String>> {
+    if !valid_session(session) || has_arg(command, &["--resume", "-r", "--continue", "--fork-session", "--session-id", "resume", "--", "--last"]) {
+        return None;
+    }
+    let prog = program_name(command.first()?).to_ascii_lowercase();
+    let mut resumed = command.to_vec();
+    match prog.as_str() {
+        "hermes" => {
+            let chat = command.iter().position(|s| s == "chat")?;
+            resumed.splice(chat + 1..chat + 1, ["--resume".into(), session.into()]);
+            for arg in ["-Q", "-q"] {
+                if !resumed.iter().any(|x| x == arg) { resumed.push(arg.into()); }
+            }
+        }
+        "claude" if has_arg(command, &["-p", "--print"]) => {
+            let print = command.iter().position(|s| s == "-p" || s == "--print")?;
+            // Put the selector before print/its positional prompt, but not inside another flag's args.
+            resumed.splice(print..print, ["--resume".into(), session.into()]);
+        }
+        "codex" if command.iter().any(|s| s == "exec") => {
+            resumed.extend(["resume".into(), session.into()]);
+        }
+        _ => return None,
+    }
+    Some(resumed)
+}
+
 fn plain_mode() -> bool {
     std::env::var("SENTFINDER_AUTOPILOT_PLAIN").map(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false")).unwrap_or(false)
 }
@@ -625,6 +703,100 @@ pub struct RunRecord {
     pub exit_code: Option<i32>,
     /// Number of steps the run produced.
     pub steps: u32,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub cost_estimated: bool,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub first_reply_ms: Option<i64>,
+    #[serde(default)]
+    pub steered: u32,
+    #[serde(default)]
+    pub handed_off_to: Option<String>,
+    #[serde(default)]
+    pub quota_switches: u32,
+}
+
+#[derive(Serialize)]
+struct RunLog<'a> {
+    record: &'a RunRecord,
+    steps: &'a VecDeque<ActivityStep>,
+}
+
+fn save_run_log(root: &Path, agent: &str, rec: &RunRecord, steps: &VecDeque<ActivityStep>) -> Result<()> {
+    let agent = sentfinder_core::replay::normalize_agent(agent)?;
+    let path = sentfinder_core::replay::run_log_path(root, &agent, rec.started_ms);
+    atomic_write(&path, &serde_json::to_vec(&RunLog { record: rec, steps })?)?;
+    let mut files: Vec<_> = std::fs::read_dir(path.parent().expect("run log dir"))?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let n = name.to_str()?.strip_suffix(".json")?.parse::<i64>().ok()?;
+            Some((n, e.path()))
+        })
+        .collect();
+    files.sort_unstable_by_key(|(n, _)| *n);
+    let excess = files.len().saturating_sub(RUNS_KEPT);
+    for (_, path) in files.into_iter().take(excess) {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct RunMetrics {
+    usage: Option<Usage>,
+    session_id: Option<String>,
+    cost_usd: Option<f64>,
+    cost_estimated: bool,
+    quota_switches: u32,
+    quota_seen: bool,
+    steered: u32,
+    handed_off_to: Option<String>,
+    first_receipt_ms: Option<u64>,
+}
+
+fn update_rollup(root: &Path, agent: &str, device: &str, rec: &RunRecord, first_receipt_ms: Option<u64>) -> Result<()> {
+    let mut rollup = usage::load_agent_usage(root, agent, device);
+    let day = rollup.day_mut(&usage::local_date(rec.finished_ms));
+    day.runs = day.runs.saturating_add(1);
+    let outcome = match rec.end_reason {
+        EndReason::Completed => &mut day.completed,
+        EndReason::Failed | EndReason::SpawnError => &mut day.failed,
+        EndReason::Interrupted => &mut day.interrupted,
+        EndReason::TimedOut => &mut day.timed_out,
+        EndReason::Stopped => &mut day.stopped,
+    };
+    *outcome = outcome.saturating_add(1);
+    if let Some(u) = rec.usage {
+        day.tokens_in = day.tokens_in.saturating_add(u.input).saturating_add(u.cache_read).saturating_add(u.cache_write);
+        day.tokens_out = day.tokens_out.saturating_add(u.output);
+    }
+    if let Some(cost) = rec.cost_usd {
+        day.cost_usd = (day.cost_usd + cost).min(f64::MAX);
+        day.cost_estimated |= rec.cost_estimated;
+    }
+    day.run_ms = day.run_ms.saturating_add(rec.finished_ms.saturating_sub(rec.started_ms).max(0) as u64);
+    if let Some(ms) = first_receipt_ms {
+        day.first_receipt_count = day.first_receipt_count.saturating_add(1);
+        day.first_receipt_ms_total = day.first_receipt_ms_total.saturating_add(ms);
+    }
+    if let Some(ms) = rec.first_reply_ms {
+        day.first_reply_count = day.first_reply_count.saturating_add(1);
+        day.first_reply_ms_total = day.first_reply_ms_total.saturating_add(ms.max(0) as u64);
+    }
+    day.quota_switches = day.quota_switches.saturating_add(rec.quota_switches);
+    if let Some(m) = &rec.model {
+        let n = day.models.entry(m.clone()).or_default();
+        *n = n.saturating_add(1);
+    }
+    usage::save_agent_usage(root, &rollup)
 }
 
 pub fn runs_path(root: &Path, agent: &str) -> PathBuf {
@@ -720,6 +892,7 @@ struct ActivityWriter<'a> {
     cur: AgentActivity,
     dirty: bool,
     steps_total: u32,
+    run_steps: VecDeque<ActivityStep>,
 }
 
 impl<'a> ActivityWriter<'a> {
@@ -737,7 +910,7 @@ impl<'a> ActivityWriter<'a> {
             model: model.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string),
             ..Default::default()
         };
-        ActivityWriter { store, cur, dirty: false, steps_total: 0 }
+        ActivityWriter { store, cur, dirty: false, steps_total: 0, run_steps: VecDeque::new() }
     }
 
     fn put(&mut self) {
@@ -795,7 +968,7 @@ impl<'a> ActivityWriter<'a> {
         }
         let now = now_ms();
         self.cur.state = ActivityState::Waking;
-        self.cur.summary = summarize_batch(store, batch);
+        self.cur.summary = clean_text(&summarize_batch(store, batch), 200, false);
         self.cur.from = from;
         self.cur.task_ids = batch.iter().filter_map(|e| e.task_id.clone()).fold(Vec::new(), |mut v, t| {
             if !v.contains(&t) {
@@ -811,6 +984,7 @@ impl<'a> ActivityWriter<'a> {
         self.cur.tail.clear();
         self.cur.steps.clear();
         self.steps_total = 0;
+        self.run_steps.clear();
         self.cur.end_reason = None;
         self.cur.end_detail.clear();
         self.cur.stalled_since_ms = None;
@@ -843,11 +1017,18 @@ impl<'a> ActivityWriter<'a> {
     }
 
     fn step(&mut self, step: ActivityStep) {
-        self.progress(step.ts);
+        let step = step.sanitized();
+        if !matches!(step.kind, StepKind::Received | StepKind::Control) {
+            self.progress(step.ts);
+        }
+        if self.run_steps.len() == sentfinder_core::replay::MAX_STEPS {
+            self.run_steps.pop_front();
+        }
+        self.run_steps.push_back(step.clone());
         self.cur.steps.push(step);
         let over = self.cur.steps.len().saturating_sub(STEPS_MAX);
         self.cur.steps.drain(..over);
-        self.steps_total += 1;
+        self.steps_total = self.steps_total.saturating_add(1);
         self.dirty = true;
     }
 
@@ -946,7 +1127,7 @@ struct LogPump {
     path: PathBuf,
     pos: u64,
     rem: Vec<u8>,
-    raw: VecDeque<String>,
+    plain_lines: u64,
     last_tail: Vec<String>,
     parser: Option<StreamParser>,
 }
@@ -955,6 +1136,10 @@ struct LogPump {
 struct Pump {
     steps: Vec<ActivityStep>,
     model: Option<String>,
+    session_id: Option<String>,
+    usage: Vec<Usage>,
+    quota_hit: bool,
+    boundary: bool,
     /// New bytes or events arrived.
     progress: bool,
     tail: Option<Vec<String>>,
@@ -963,7 +1148,7 @@ struct Pump {
 impl LogPump {
     fn new(path: PathBuf, fmt: Option<StreamFormat>) -> Self {
         let pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        LogPump { path, pos, rem: Vec::new(), raw: VecDeque::new(), last_tail: Vec::new(), parser: fmt.map(StreamParser::new) }
+        LogPump { path, pos, rem: Vec::new(), plain_lines: 0, last_tail: Vec::new(), parser: fmt.map(StreamParser::new) }
     }
 
     fn read_new(&mut self) -> Vec<u8> {
@@ -992,7 +1177,15 @@ impl LogPump {
             let parsed = p.feed_line(line, now);
             if parsed.json {
                 out.progress |= parsed.progress || !parsed.steps.is_empty();
+                out.boundary |= parsed.boundary;
                 out.steps.extend(parsed.steps);
+                if let Some(u) = parsed.usage {
+                    out.usage.push(u);
+                }
+                if let Some(id) = parsed.session_id.filter(|s| valid_session(s)) {
+                    out.session_id = Some(id);
+                }
+                out.quota_hit |= parsed.quota_hit;
                 if parsed.model.is_some() {
                     out.model = parsed.model;
                 }
@@ -1000,10 +1193,9 @@ impl LogPump {
             }
         }
         if !line.trim().is_empty() {
-            self.raw.push_back(line.to_string());
-            while self.raw.len() > 200 {
-                self.raw.pop_front();
-            }
+            self.plain_lines = self.plain_lines.saturating_add(1);
+            out.quota_hit |= usage::is_quota_marker(line);
+
         }
     }
 
@@ -1026,15 +1218,12 @@ impl LogPump {
         if last && let Some(p) = self.parser.as_mut() {
             out.steps.extend(p.finish(now));
         }
-        let mut joined: Vec<String> = self.raw.iter().cloned().collect();
-        // A half-written plain-text line is shown too (not JSON that is still arriving).
-        if !self.rem.is_empty() {
-            let partial = String::from_utf8_lossy(&self.rem).to_string();
-            if !partial.trim_start().starts_with('{') {
-                joined.push(partial);
-            }
-        }
-        let tail = clean_tail(&joined.join("\n"));
+        // Custom/older CLIs can print arbitrary command output: count lines, never sync them.
+        let tail = if self.plain_lines > 0 {
+            vec![format!("{} output line(s) — see the local run log", self.plain_lines)]
+        } else {
+            vec![]
+        };
         if tail != self.last_tail {
             self.last_tail = tail.clone();
             out.tail = Some(tail);
@@ -1055,6 +1244,16 @@ struct KillReq {
     action: ControlAction,
     by: String,
     reason: String,
+    handoff_to: Option<String>,
+}
+
+enum Supervision {
+    Ended(RunEnd),
+    Steer(Vec<String>, Vec<control::ControlRequest>),
+}
+
+impl From<RunEnd> for Supervision {
+    fn from(end: RunEnd) -> Self { Self::Ended(end) }
 }
 
 enum Dispatch {
@@ -1084,6 +1283,8 @@ struct Engine<'a> {
     running: Option<String>,
     cur_requesters: Vec<String>,
     cur_task: Option<String>,
+    metrics: RunMetrics,
+    steering: Vec<control::ControlRequest>,
 }
 
 impl<'a> Engine<'a> {
@@ -1115,7 +1316,9 @@ impl<'a> Engine<'a> {
             match d.verdict {
                 Verdict::Accept => {
                     if let Some(k) = self.apply_control(&d.req, now) {
-                        kill = Some(k);
+                        if kill.as_ref().is_none_or(|old: &KillReq| old.action == ControlAction::Handoff) {
+                            kill = Some(k);
+                        }
                     }
                 }
                 Verdict::Untrusted => {
@@ -1155,9 +1358,13 @@ impl<'a> Engine<'a> {
                     self.say(&with_reason(format!("⏸ @{} is paused by {who}", self.me)), to, None);
                     eprintln!("⏸  paused by {who}");
                 }
-                self.running.as_ref().map(|_| KillReq { action: ControlAction::Pause, by, reason })
+                self.running.as_ref().map(|_| KillReq { action: ControlAction::Pause, by, reason, handoff_to: None })
             }
             ControlAction::Resume => {
+                if self.ctl.state.budget_paused {
+                    self.budget_tick(now);
+                    return None;
+                }
                 if self.ctl.state.paused {
                     self.ctl.apply(req, now);
                     self.act.clear_pause();
@@ -1172,30 +1379,154 @@ impl<'a> Engine<'a> {
                 self.ctl.apply(req, now);
                 if self.running.is_some() {
                     self.say(&with_reason(format!("⏹ @{}'s current run was stopped by {who}", self.me)), to, self.cur_task.clone());
-                    Some(KillReq { action: ControlAction::StopRun, by, reason })
+                    Some(KillReq { action: ControlAction::StopRun, by, reason, handoff_to: None })
                 } else {
                     None
                 }
             }
+            ControlAction::Steer => {
+                if req.from_device != self.device_id && !self.store.workspace().is_ok_and(|ws| ws.devices.iter().any(|d| d.id == req.from_device)) {
+                    control::announce_rejected(self.store, &self.me, &self.device_id, req, "not a workspace device");
+                    return None;
+                }
+                if self.running.is_some() {
+                    self.steering.push(req.clone());
+                } else {
+                    self.queue_steering(req, false);
+                }
+                None
+            }
+            ControlAction::Handoff => {
+                let to = norm(&req.to);
+                if self.running.is_none() || self.handoff_device(&to).is_err() {
+                    control::announce_rejected(self.store, &self.me, &self.device_id, req,
+                        if self.running.is_none() { "no active run" } else { "the destination agent and its device are not explicitly trusted here" });
+                    return None;
+                }
+                Some(KillReq { action: ControlAction::Handoff, by, reason, handoff_to: Some(to) })
+            }
+        }
+    }
+
+    fn announce_steering(&self, req: &control::ControlRequest) {
+        let text = clean_text(&req.text, control::STEER_MAX, false);
+        self.say(&format!("🧭 @{} steered @{}: {text}", req.from_agent, self.me), self.cur_requesters.clone(), self.cur_task.clone());
+    }
+
+    fn queue_steering(&mut self, req: &control::ControlRequest, fallback: bool) {
+        let note = clean_text(&req.text, control::STEER_MAX, true);
+        if note.is_empty() || self.queue.iter().any(|b| b.events.iter().any(|e| e.id == req.id)) {
+            return;
+        }
+        self.announce_steering(req);
+        if fallback {
+            self.say(&format!("🧭 @{} cannot resume this session; the steering note is queued for the next run.", self.me), vec![req.from_agent.clone()], None);
+        }
+        let event = FeedEvent {
+            id: req.id.clone(), ts: req.issued_ms, kind: FeedKind::Message,
+            author: req.from_agent.clone(), device_id: req.from_device.clone(), text: note,
+            mentions: vec![], to_agents: vec![self.me.clone()], attachments: vec![], task_id: None,
+            approval_id: None, pipeline_run_id: None, report_path: None,
+        };
+        self.queue.push(QueuedBatch { received_ms: now_ms(), events: vec![event], announced_working: false });
+        self.save_queue();
+        self.act.set_queue(&self.queue, self.store);
+        self.act.flush();
+    }
+
+    fn handoff_device(&self, to: &str) -> Result<String> {
+        control::handoff_device(self.store, self.root, &self.me, to)
+    }
+
+    fn stalled_handoff(&self, idle: Duration) -> Option<control::HandoffGrant> {
+        let grant = control::load_handoff_grant(self.root, &self.me)?;
+        let rule = usage::handoff_rule_for(&usage::load_handoff_rules(self.root), &self.me)?;
+        (grant.source_device_id == self.device_id
+            && grant.rule == rule
+            && idle >= Duration::from_secs(rule.after_secs.max(1)))
+            .then_some(grant)
+    }
+
+    /// Copy only the original workspace request and a bounded, redacted timeline. Never copy
+    /// approvals, outputs, attachment contents, prompts, environment, sessions or tool arguments.
+    fn handoff_body(&self, events: &[FeedEvent]) -> Result<String> {
+        let mut original = Vec::new();
+        for e in events {
+            anyhow::ensure!(e.approval_id.is_none(), "tasks tied to an approval cannot be handed off");
+            anyhow::ensure!(e.pipeline_run_id.is_none(), "active pipeline steps cannot be handed off");
+            if let Some(id) = &e.task_id {
+                let task = self.store.get_task(id)?;
+                anyhow::ensure!(task.pipeline_run_id.is_none() && task.pipeline_step.is_none(), "active pipeline steps cannot be handed off");
+                anyhow::ensure!(task.approval_id.is_none(), "tasks tied to an approval cannot be handed off");
+                anyhow::ensure!(task.status != sentfinder_core::TaskStatus::Done, "completed tasks cannot be handed off");
+                original.push(format!("{} ({}): {}", task.title, task.id, task.description));
+            } else {
+                original.push(e.text.clone());
+            }
+        }
+        let text = clean_text(&original.join("\n"), 4000, true);
+        let mut steps = Vec::new();
+        for s in self.act.run_steps.iter().skip(self.act.run_steps.len().saturating_sub(40)) {
+            let title = match s.kind {
+                StepKind::Command => "Command".into(),
+                StepKind::Message => "Agent message".into(),
+                StepKind::Error => "Error".into(),
+                StepKind::Received => "Received".into(),
+                _ => clean_text(&s.title, 160, false),
+            };
+            steps.push(format!("{:?}: {}", s.kind, title.replace('`', "'")));
+        }
+        Ok(format!("Original request:\n{text}\n\nRecent redacted steps:\n```text\n{}\n```", steps.join("\n")))
+    }
+
+    /// Re-evaluate local calendar spend before receipts/dispatch; never clear a manual pause.
+    fn budget_tick(&mut self, now: i64) {
+        if self.ctl.state.paused && !self.ctl.state.budget_paused {
+            return;
+        }
+        let budget = usage::budget_for(&usage::load_budgets(self.root), &self.me);
+        let reason = budget.and_then(|b| {
+            let (usd, tokens) = usage::spent_on(self.root, &self.me, &usage::local_date(now));
+            usage::budget_reached(&b, usd, tokens)
+        });
+        if let Some(reason) = reason {
+            let first = !self.ctl.state.budget_paused;
+            if first || self.ctl.state.pause_reason.as_deref() != Some(&reason) {
+                self.ctl.pause_for_budget(&reason, now);
+                self.act.set_pause("budget", Some(&reason), Some(now));
+            }
+            if first {
+                let threshold = reason.strip_suffix(" reached").unwrap_or(&reason);
+                let threshold = threshold.strip_prefix("daily budget ").unwrap_or(threshold);
+                self.say(&format!("💸 @{} reached its daily budget ({threshold}). Paused until tomorrow or until you raise it.", self.me), vec![], None);
+            }
+        } else if self.ctl.state.budget_paused {
+            self.ctl.clear_pause();
+            self.act.clear_pause();
         }
     }
 
     /// New inbox items → receipt + queue.
     fn intake(&mut self, now: i64) -> Result<()> {
-        let batch = pending(self.store, &self.me, &self.cursor)?;
+        let batch = pending_for_device(self.store, &self.me, &self.device_id, &self.cursor)?;
         if batch.is_empty() {
             return Ok(());
         }
         advance(&mut self.cursor, &batch);
         save_cursor(self.root, &self.me, &self.cursor)?;
-        let summary = summarize_batch(self.store, &batch);
+        let summary = clean_text(&summarize_batch(self.store, &batch), 200, false);
         let n = self.queue.len() + 1;
-        let (text, announced_working) = if self.ctl.state.paused {
+        if self.running.is_none() {
+            self.budget_tick(now);
+        }
+        let (text, announced_working) = if self.ctl.state.budget_paused {
+            ("📥 Task received — on hold — daily budget reached".into(), false)
+        } else if self.ctl.state.paused {
             (format!("📥 Task received — on hold, @{} is paused", self.me), false)
         } else if let Some(current) = &self.running {
             (format!("📥 Task received — queued (#{n}) behind: {current}"), false)
         } else if let Some(first) = self.queue.first() {
-            (format!("📥 Task received — queued (#{n}) behind: {}", summarize_batch(self.store, &first.events)), false)
+            (format!("📥 Task received — queued (#{n}) behind: {}", clean_text(&summarize_batch(self.store, &first.events), 200, false)), false)
         } else {
             // Idle: would the guards let it start right now?
             let mut probe = self.cursor.clone();
@@ -1226,11 +1557,33 @@ impl<'a> Engine<'a> {
 
     /// Start the next queued batch if nothing blocks it.
     async fn dispatch(&mut self, stop: &mut watch::Receiver<bool>) -> Result<Dispatch> {
+        let now = now_ms();
+        if self.ctl.state.budget_paused || !self.queue.is_empty() {
+            self.budget_tick(now);
+        }
         if self.ctl.state.paused || self.queue.is_empty() {
             return Ok(Dispatch::None);
         }
-        let now = now_ms();
-        let events = self.queue[0].events.clone();
+        let mut events = Vec::new();
+        for event in &self.queue[0].events {
+            if !event.is_device_task_created()
+                || self.store.device_task_for_event(event, &self.me, &self.device_id)?.is_some()
+            {
+                events.push(event.clone());
+            }
+        }
+        if events.len() != self.queue[0].events.len() {
+            if events.is_empty() {
+                self.queue.remove(0);
+                self.save_queue();
+                self.act.set_queue(&self.queue, self.store);
+                self.act.flush();
+                return Ok(Dispatch::Dropped);
+            }
+            self.queue[0].events = events.clone();
+            self.queue[0].announced_working = false;
+            self.save_queue();
+        }
         match gate(&mut self.cursor, &events, self.opts, now) {
             Gate::Run => {}
             Gate::PausedAgentLoop => {
@@ -1264,7 +1617,7 @@ impl<'a> Engine<'a> {
     async fn run_batch(&mut self, batch: QueuedBatch, stop: &mut watch::Receiver<bool>) -> Result<()> {
         let events = batch.events.clone();
         let me = self.me.clone();
-        let summary = summarize_batch(self.store, &events);
+        let summary = clean_text(&summarize_batch(self.store, &events), 200, false);
         let from: Vec<String> = events.iter().map(|e| norm(&e.author)).collect();
         eprintln!("📬 {} new item(s) for @{me} from {} — waking agent…", events.len(), from.join(", "));
         self.cur_requesters = requesters(&events, &me);
@@ -1272,6 +1625,11 @@ impl<'a> Engine<'a> {
         if !batch.announced_working {
             self.say(&format!("▶️ Now working on: {summary}"), self.cur_requesters.clone(), self.cur_task.clone());
         }
+        self.metrics = RunMetrics {
+            first_receipt_ms: events.iter().map(|e| e.ts).min().map(|ts| batch.received_ms.saturating_sub(ts).max(0) as u64),
+            ..Default::default()
+        };
+        self.act.cur.model = self.opts.model.as_deref().and_then(safe_model);
         self.act.waking(self.store, &events, self.cursor.runs_24h.len());
         self.act.set_queue(&self.queue, self.store);
         let started_ms = self.act.cur.started_ms;
@@ -1283,6 +1641,11 @@ impl<'a> Engine<'a> {
         self.running = Some(summary.clone());
         let prompt = build_prompt(self.store, &me, &events)?;
         let (command, fmt) = prepare_command(self.opts).await;
+        if self.act.cur.model.is_none() {
+            self.act.cur.model = command.windows(2)
+                .find(|a| matches!(a[0].as_str(), "-m" | "--model"))
+                .and_then(|a| safe_model(&a[1]));
+        }
         self.act.running();
         let prog = command.first().map(|c| program_name(c)).unwrap_or_default();
         self.act.step(ActivityStep::new(
@@ -1291,22 +1654,50 @@ impl<'a> Engine<'a> {
             &format!("Started {prog}"),
             self.opts.model.as_deref().map(|m| format!("model {m}")).unwrap_or_default().as_str(),
         ));
-        let run = AgentRun { root: self.root, agent: &me, command: &command, prompt: &prompt, timeout: self.opts.timeout, path: self.opts.path.as_deref() };
+        let mut invocation = command.clone();
+        let mut next_prompt = prompt;
         let log_file = log_path(self.root, &me);
         std::fs::create_dir_all(log_file.parent().expect("local dir"))?;
-        let mut pump = LogPump::new(log_file.clone(), fmt);
-        let end = match spawn_agent(&run, &log_file) {
-            Ok(child) => self.supervise(child, &mut pump, stop).await,
-            Err(e) => RunEnd { reason: EndReason::SpawnError, detail: format!("{e:#}"), exit_code: None, app_stop: false },
+        let start = Instant::now();
+        let mut resuming = Vec::new();
+        let end = loop {
+            let run = AgentRun { root: self.root, agent: &me, command: &invocation, prompt: &next_prompt, timeout: self.opts.timeout, path: self.opts.path.as_deref() };
+            let mut pump = LogPump::new(log_file.clone(), fmt);
+            self.metrics.quota_seen = false;
+            let child = match spawn_agent(&run, &log_file) {
+                Ok(child) => child,
+                Err(e) => {
+                    self.steering.append(&mut resuming);
+                    break RunEnd { reason: EndReason::SpawnError, detail: format!("{e:#}"), exit_code: None, app_stop: false };
+                }
+            };
+            for req in resuming.drain(..) {
+                self.announce_steering(&req);
+                self.act.step(ActivityStep::new(now_ms(), StepKind::Control, &format!("Steered by @{}", req.from_agent), &req.text));
+                self.metrics.steered = self.metrics.steered.saturating_add(1);
+            }
+            let remaining = self.opts.timeout.saturating_sub(start.elapsed());
+            match self.supervise(child, &mut pump, stop, &events, &command, remaining).await {
+                Supervision::Ended(end) => break end,
+                Supervision::Steer(cmd, notes) => {
+                    invocation = cmd;
+                    next_prompt = notes.iter().map(|r| format!("Steering note from @{}: {}", r.from_agent, clean_text(&r.text, control::STEER_MAX, true)))
+                        .collect::<Vec<_>>().join("\n");
+                    next_prompt.push_str("\nContinue the same task with this in mind. Reply with send_message when done.");
+                    resuming = notes;
+                }
+            }
         };
         self.running = None;
         self.finish_run(&end, started_ms, &summary);
+        for req in std::mem::take(&mut self.steering) {
+            self.queue_steering(&req, true);
+        }
         Ok(())
     }
 
     /// Wait for the child while doing intake, control checks, log parsing and stall detection.
-    async fn supervise(&mut self, mut child: tokio::process::Child, pump: &mut LogPump, stop: &mut watch::Receiver<bool>) -> RunEnd {
-        let timeout = self.opts.timeout;
+    async fn supervise(&mut self, mut child: tokio::process::Child, pump: &mut LogPump, stop: &mut watch::Receiver<bool>, events: &[FeedEvent], command: &[String], timeout: Duration) -> Supervision {
         let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline);
         let tick_every = self.opts.poll.clamp(Duration::from_millis(10), DETECT_INTERVAL);
@@ -1314,6 +1705,7 @@ impl<'a> Engine<'a> {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
         let mut stall_announced = false;
+        let resume_capable = resume_command(command, "session").is_some();
         loop {
             tokio::select! {
                 status = child.wait() => {
@@ -1323,50 +1715,123 @@ impl<'a> Engine<'a> {
                         0 => RunEnd { reason: EndReason::Completed, detail: String::new(), exit_code: Some(0), app_stop: false },
                         130 => RunEnd { reason: EndReason::Interrupted, detail: "stopped on its own device (Ctrl-C/Stop)".into(), exit_code: Some(130), app_stop: false },
                         c => RunEnd { reason: EndReason::Failed, detail: format!("exit {c}"), exit_code: Some(c), app_stop: false },
-                    };
+                    }.into();
                 }
                 _ = tick.tick() => {
                     let kill = match self.io_tick(false) {
                         Ok(k) => k,
                         Err(e) => { tracing::warn!("intake failed for @{}: {e:#}", self.me); None }
                     };
-                    self.apply_pump(pump, false);
+                    let boundary = self.apply_pump(pump, false);
                     self.check_stall(&mut stall_announced);
                     self.act.flush();
-                    if let Some(k) = kill {
+                    let now = now_ms();
+                    let idle = Duration::from_millis(now.saturating_sub(self.act.cur.last_progress_ms).max(0) as u64);
+                    let auto = if kill.is_none() { self.stalled_handoff(idle) } else { None };
+                    let handoff = kill.as_ref().and_then(|k| k.handoff_to.clone()).or_else(|| auto.as_ref().map(|g| g.rule.to.clone()));
+                    if let Some(to) = handoff {
+                        let result = self.handoff_device(&to).and_then(|device| {
+                            anyhow::ensure!(auto.as_ref().is_none_or(|g| g.target_device_id == device), "handoff destination device no longer matches the local grant");
+                            Ok((device, self.handoff_body(events)?))
+                        });
+                        match result {
+                            Ok((device, body)) => {
+                                let detail = match &kill {
+                                    Some(k) => format!("handed off to @{to} {}", kill_note(&k.by, &k.reason)),
+                                    None => format!("handed off to @{to} after {} without progress", human_duration(idle)),
+                                };
+                                kill_child(&mut child).await;
+                                self.apply_pump(pump, true);
+                                let posted = self.handoff_device(&to).and_then(|current| {
+                                    anyhow::ensure!(current == device, "handoff destination device changed");
+                                    self.store.create_device_task(sentfinder_core::NewTask {
+                                        title: format!("Handoff from @{}", self.me),
+                                        description: format!("Reason: {}\n\n{body}", clean_text(&detail, 300, false)),
+                                        assigned_to: to.clone(), created_by: self.me.clone(), attachments: vec![],
+                                        action: None, requester_device_id: self.device_id.clone(),
+                                    }, &device).map(|(task, _)| task.id)
+                                }).and_then(|task| {
+                                    let persisted = self.store.get_task(&task)?;
+                                    anyhow::ensure!(persisted.assigned_to == to && persisted.assigned_device_id.as_deref() == Some(device.as_str()), "assignment recipient changed");
+                                    Ok(task)
+                                });
+                                let detail = match posted {
+                                    Ok(task) => {
+                                        self.metrics.handed_off_to = Some(to.clone());
+                                        self.say(&format!("🤝 @{} handed its {}task to @{to}", self.me, if kill.is_none() { "stalled " } else { "" }), vec![], Some(task));
+                                        detail
+                                    }
+                                    Err(e) => format!("handoff stopped the run, but no assignment could be confirmed: {e:#}"),
+                                };
+                                self.act.step(ActivityStep::new(now, StepKind::Control, "Handoff", &detail));
+                                return RunEnd { reason: EndReason::Stopped, detail, exit_code: None, app_stop: false }.into();
+                            }
+                            Err(e) if kill.is_some() => self.say(&format!("🚫 Handoff of @{} ignored: {e:#}", self.me), vec![], self.cur_task.clone()),
+                            Err(_) => {}, // An unavailable or no longer authorized handoff must not stop the run.
+                        }
+                    }
+                    if let Some(k) = kill.filter(|k| k.action != ControlAction::Handoff) {
                         kill_child(&mut child).await;
                         self.apply_pump(pump, true);
                         let detail = kill_note(&k.by, &k.reason);
-                        if k.action == ControlAction::Pause {
+                        if k.action == ControlAction::Pause && self.ctl.state.paused {
                             self.act.set_pause(&k.by, Some(&k.reason), self.ctl.state.paused_ms);
                         }
-                        return RunEnd { reason: EndReason::Stopped, detail, exit_code: None, app_stop: false };
+                        return RunEnd { reason: EndReason::Stopped, detail, exit_code: None, app_stop: false }.into();
+                    }
+                    if !self.steering.is_empty() && (boundary || !resume_capable) && !matches!(child.try_wait(), Ok(Some(_))) {
+                        let resume = self.metrics.session_id.as_deref().and_then(|id| resume_command(command, id));
+                        if let Some(resume) = resume {
+                            kill_child(&mut child).await;
+                            self.apply_pump(pump, true);
+                            return Supervision::Steer(resume, std::mem::take(&mut self.steering));
+                        }
+                        for req in std::mem::take(&mut self.steering) {
+                            self.queue_steering(&req, true);
+                        }
                     }
                 }
                 _ = &mut deadline => {
                     kill_child(&mut child).await;
                     self.apply_pump(pump, true);
-                    return RunEnd { reason: EndReason::TimedOut, detail: format!("timed out after {} (killed)", human_duration(timeout)), exit_code: None, app_stop: false };
+                    return RunEnd { reason: EndReason::TimedOut, detail: format!("timed out after {} (killed)", human_duration(self.opts.timeout)), exit_code: None, app_stop: false }.into();
                 }
                 _ = wait_stop(stop) => {
                     kill_child(&mut child).await;
                     self.apply_pump(pump, true);
                     self.stopped = true;
-                    return RunEnd { reason: EndReason::Stopped, detail: "autopilot stopped".into(), exit_code: None, app_stop: true };
+                    return RunEnd { reason: EndReason::Stopped, detail: "autopilot stopped".into(), exit_code: None, app_stop: true }.into();
                 }
             }
         }
     }
 
-    fn apply_pump(&mut self, pump: &mut LogPump, last: bool) {
+    fn apply_pump(&mut self, pump: &mut LogPump, last: bool) -> bool {
         let now = now_ms();
         let p = pump.pump(now, last);
         if p.progress {
             self.act.progress(now);
         }
-        if let Some(m) = p.model {
+        if let Some(m) = p.model.as_deref().and_then(safe_model) {
             self.act.cur.model = Some(m);
             self.act.dirty = true;
+        }
+        if p.session_id.is_some() {
+            self.metrics.session_id = p.session_id;
+        }
+        if p.quota_hit && !self.metrics.quota_seen {
+            self.metrics.quota_seen = true;
+            self.metrics.quota_switches = self.metrics.quota_switches.saturating_add(1);
+        }
+        if !p.usage.is_empty() {
+            let prices = usage::load_prices(self.root);
+            for used in p.usage {
+                self.metrics.usage.get_or_insert_with(Usage::default).add(&used);
+                if let Some((cost, estimate)) = usage::run_cost(&used, self.act.cur.model.as_deref().unwrap_or(""), &prices) {
+                    self.metrics.cost_usd = Some((self.metrics.cost_usd.unwrap_or(0.0) + cost).min(f64::MAX));
+                    self.metrics.cost_estimated |= estimate;
+                }
+            }
         }
         for s in p.steps {
             self.act.step(s);
@@ -1374,6 +1839,7 @@ impl<'a> Engine<'a> {
         if let Some(t) = p.tail {
             self.act.tail(t);
         }
+        p.boundary
     }
 
     fn check_stall(&mut self, announced: &mut bool) {
@@ -1412,19 +1878,35 @@ impl<'a> Engine<'a> {
         } else {
             self.act.finish(end);
         }
+        let first_reply_ms = self.first_reply_since(started_ms);
         let rec = RunRecord {
             started_ms,
             finished_ms: now_ms(),
-            summary: truncate_chars(summary, 200),
+            summary: clean_text(summary, 200, false),
             end_reason: end.reason,
             end_detail: clean_text(&end.detail, 300, false),
             exit_code: if end.reason == EndReason::Completed { Some(0) } else { end.exit_code },
             steps: self.act.steps_total,
+            model: self.act.cur.model.clone(),
+            usage: self.metrics.usage,
+            cost_usd: self.metrics.cost_usd,
+            cost_estimated: self.metrics.cost_estimated,
+            session_id: self.metrics.session_id.clone(),
+            first_reply_ms,
+            steered: self.metrics.steered,
+            handed_off_to: self.metrics.handed_off_to.clone(),
+            quota_switches: self.metrics.quota_switches,
         };
         if let Err(e) = append_run(self.root, &me, &rec) {
             tracing::warn!("could not record the run of @{me}: {e:#}");
         }
-        if end.reason != EndReason::Completed && !end.app_stop && !self.replied_since(started_ms) {
+        if let Err(e) = save_run_log(self.root, &me, &rec, &self.act.run_steps) {
+            tracing::warn!("could not save the replay log of @{me}: {e:#}");
+        }
+        if let Err(e) = update_rollup(self.root, &me, &self.device_id, &rec, self.metrics.first_receipt_ms) {
+            tracing::warn!("could not update the usage rollup of @{me}: {e:#}");
+        }
+        if end.reason != EndReason::Completed && !end.app_stop && first_reply_ms.is_none() && rec.handed_off_to.is_none() {
             let why = match end.reason {
                 EndReason::Stopped => format!("stopped {}", end.detail),
                 _ => end.detail.clone(),
@@ -1437,12 +1919,11 @@ impl<'a> Engine<'a> {
         self.act.flush();
     }
 
-    /// Did the agent post anything of its own (not a status line) since the run started?
-    fn replied_since(&self, started_ms: i64) -> bool {
-        self.store
-            .read_feed(Some(started_ms - 1), None)
-            .map(|evs| evs.iter().any(|e| norm(&e.author) == self.me && e.kind != FeedKind::System))
-            .unwrap_or(false)
+    /// Elapsed time to the first outgoing reply/update from this device (receipts are System).
+    fn first_reply_since(&self, started_ms: i64) -> Option<i64> {
+        self.store.read_feed(Some(started_ms.saturating_sub(1)), None).ok()?.into_iter()
+            .filter(|e| e.ts >= started_ms && norm(&e.author) == self.me && e.device_id == self.device_id && e.kind != FeedKind::System)
+            .map(|e| e.ts.saturating_sub(started_ms)).min()
     }
 
     async fn main_loop(&mut self, mut stop: watch::Receiver<bool>) -> Result<()> {
@@ -1486,14 +1967,15 @@ pub async fn run_until(root: &Path, opts: AutopilotOptions, stop: watch::Receive
     let store = Store::open(root)?;
     let me = norm(&opts.agent);
     let _lock = try_acquire(&autopilot_lock_path(root, &me), opts.owner)?;
-    let cursor = load_cursor(root, &me, opts.catch_up)?;
+    let mut cursor = load_cursor(root, &me, opts.catch_up)?;
+    cursor.device_task_floor.get_or_insert(cursor.since_ts);
     save_cursor(root, &me, &cursor)?;
     let ws = store.workspace()?;
     if !opts.once {
         eprintln!(
             "Autopilot for @{me} in \"{}\": waiting for inbox items (Ctrl-C to stop).\n  command: {} <prompt>",
             ws.name,
-            opts.command.join(" ")
+            opts.command.first().map(|c| program_name(c)).unwrap_or_default()
         );
     }
     // Learn in the background whether hermes can stream (so the first run is not delayed).
@@ -1533,6 +2015,8 @@ pub async fn run_until(root: &Path, opts: AutopilotOptions, stop: watch::Receive
         running: None,
         cur_requesters: vec![],
         cur_task: None,
+        metrics: RunMetrics::default(),
+        steering: Vec::new(),
     };
     engine.main_loop(stop).await
 }
@@ -1754,6 +2238,289 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn idle_steer_queues_after_verification_without_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        control::issue_ext(root, "bot", ControlAction::Steer, "user", "", "Use the blue fixture", "").unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let cmd = script(root, "steered", &["done"], 0, 0);
+        for _ in 0..2 { run_until(root, wake_opts(cmd.clone()), rx.clone()).await.unwrap(); }
+        assert_eq!(list_runs(root, "bot", 10).len(), 1);
+        assert_eq!(store.read_feed(None, None).unwrap().iter().filter(|e| e.text.starts_with('🧭')).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn active_steer_waits_for_tool_result_and_resumes_the_same_script_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        #[cfg(windows)]
+        let fixture = ("codex.cmd", r#"@echo off
+if "%~3"=="resume" goto resumed
+echo {"type":"thread.started","thread_id":"fixture-thread"}
+echo {"type":"item.started","item":{"id":"task","type":"command_execution","command":"echo argv-must-stay-local"}}
+:wait_boundary
+if exist boundary (goto boundary)
+ping -n 2 127.0.0.1 >nul
+goto wait_boundary
+:boundary
+echo {"type":"item.completed","item":{"id":"task","type":"command_execution","exit_code":0,"aggregated_output":"private-output"}}
+ping -n 12 127.0.0.1 >nul
+exit /b 6
+:resumed
+if not "%~4"=="fixture-thread" exit /b 2
+if "%~5"=="" exit /b 3
+echo {"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":4,"output_tokens":7}}
+exit /b 0
+"#);
+        #[cfg(not(windows))]
+        let fixture = ("codex", r#"#!/bin/sh
+if [ "$3" = resume ]; then
+    [ "$4" = fixture-thread ] && [ -n "$5" ] || exit 2
+    printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":4,"output_tokens":7}}'
+    exit 0
+fi
+printf '%s\n' '{"type":"thread.started","thread_id":"fixture-thread"}' '{"type":"item.started","item":{"id":"task","type":"command_execution","command":"echo argv-must-stay-local"}}'
+while [ ! -f boundary ]; do sleep 0.1; done
+printf '%s\n' '{"type":"item.completed","item":{"id":"task","type":"command_execution","exit_code":0,"aggregated_output":"private-output"}}'
+exec sleep 12
+"#);
+        let file = root.join(fixture.0);
+        std::fs::write(&file, fixture.1).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let cmd = vec![file.to_string_lossy().into_owned(), "exec".into()];
+        store.post_message("user", "dev1", "@bot run the fixture", vec![], Platform::Windows).unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let orchestrate = async {
+            wait_until("script command before boundary", 6, || store.read_activity("bot").unwrap().is_some_and(|a| a.steps.iter().any(|s| s.kind == StepKind::Command))).await;
+            let req = control::issue_ext(root, "bot", ControlAction::Steer, "user", "", "Switch to blue", "").unwrap();
+            wait_until("control verified", 4, || control::load_state(root, "bot").processed.contains(&req.id)).await;
+            assert!(list_runs(root, "bot", 10).is_empty());
+            assert!(!texts(&store).iter().any(|s| s.starts_with('🧭')));
+            std::fs::write(root.join("boundary"), b"").unwrap();
+        };
+        let run = async { run_until(root, wake_opts(cmd), rx).await.unwrap() };
+        tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(run, orchestrate); }).await.unwrap();
+        let runs = list_runs(root, "bot", 10);
+        assert_eq!(runs.len(), 1);
+        let rec = &runs[0];
+        assert_eq!(rec.end_reason, EndReason::Completed);
+        assert_eq!(rec.session_id.as_deref(), Some("fixture-thread"));
+        assert_eq!(rec.steered, 1);
+        assert_eq!(rec.usage.unwrap().total_tokens(), 19);
+        let replay_path = sentfinder_core::replay::run_log_path(root, "bot", rec.started_ms);
+        let log = std::fs::read_to_string(replay_path).unwrap();
+        let activity = serde_json::to_string(&store.read_activity("bot").unwrap().unwrap()).unwrap();
+        for value in [&log, &activity] {
+            assert!(value.contains("Steered by @user"));
+            assert!(!value.contains("argv-must-stay-local") && !value.contains("private-output"));
+        }
+        assert_eq!(texts(&store).iter().filter(|s| s.starts_with('🧭')).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn manual_handoff_leaves_the_active_pipeline_step_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        store.ensure_agent("helper", None, Some("dev1".into())).unwrap();
+        control::set_trusted(root, "helper", "dev1", true).unwrap();
+        store.save_pipelines(&[sentfinder_core::Pipeline {
+            id: "review".into(), name: "Review".into(),
+            steps: vec![sentfinder_core::PipelineStep {
+                agent: "bot".into(), device_hint: None, prompt: "Review the draft".into(),
+                attach_previous: false,
+            }],
+        }]).unwrap();
+        let pipeline = store.trigger_pipeline("review", "draft", "user").unwrap();
+        let cmd = script(root, "pipeline-handoff", &[], 0, 120);
+        let (tx, rx) = watch::channel(false);
+        let run = async { run_until(root, wake_opts(cmd), rx).await.unwrap(); };
+        let request = async {
+            wait_until("running pipeline step", 10, || store.read_activity("bot").unwrap().is_some_and(|a| a.state == ActivityState::Running)).await;
+            control::issue_ext(root, "bot", ControlAction::Handoff, "user", "", "", "helper").unwrap();
+            wait_until("handoff decision", 10, || texts(&store).iter().any(|s| s.contains("Handoff of @bot ignored") || s.contains("handed its task"))).await;
+            let tasks = store.list_tasks().unwrap();
+            let running = store.read_activity("bot").unwrap().unwrap().state == ActivityState::Running;
+            let _ = tx.send(true);
+            assert_eq!(tasks.len(), 1, "must not create a detached task");
+            assert_eq!(tasks[0].pipeline_run_id.as_deref(), Some(pipeline.id.as_str()));
+            assert!(running, "the original pipeline step must continue");
+        };
+        tokio::time::timeout(Duration::from_secs(25), async { tokio::join!(run, request); }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn synced_handoff_rule_needs_explicit_local_authorization() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        store.ensure_agent("helper", None, Some("dev1".into())).unwrap();
+        control::set_trusted(root, "helper", "dev1", true).unwrap();
+        atomic_write(&usage::handoff_rules_path(root), br#"[{"agent":"bot","to":"helper","after_secs":1}]"#).unwrap();
+        store.post_message("user", "dev1", "@bot finish review", vec![], Platform::Windows).unwrap();
+        let cmd = script(root, "stall-unapproved", &[], 0, 120);
+        let (_tx, rx) = watch::channel(false);
+        let opts = AutopilotOptions { timeout: Duration::from_secs(3), ..wake_opts(cmd) };
+        tokio::time::timeout(Duration::from_secs(12), run_until(root, opts, rx)).await.unwrap().unwrap();
+        assert_eq!(list_runs(root, "bot", 10)[0].end_reason, EndReason::TimedOut);
+        assert!(store.list_tasks().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stalled_handoff_requires_an_exact_device_pair_and_keeps_raw_output_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        store.ensure_agent("helper", None, Some("dev1".into())).unwrap();
+        control::set_trusted(root, "*", "dev1", true).unwrap();
+        atomic_write(&usage::handoff_rules_path(root), br#"[{"agent":"bot","to":"helper","after_secs":1}]"#).unwrap();
+        store.post_message("user", "dev1", "@bot use blue; password=fixture-secret", vec![], Platform::Windows).unwrap();
+        let cmd = script(root, "stall-handoff", &["RAW_PRIVATE_FIXTURE_LINE"], 0, 120);
+        let (_tx, rx) = watch::channel(false);
+        let run = async {
+            run_until(root, wake_opts(cmd), rx).await.unwrap();
+        };
+        let trust = async {
+            tokio::time::sleep(Duration::from_millis(2300)).await;
+            assert!(store.list_tasks().unwrap().is_empty());
+            control::set_trusted(root, "helper", "dev1", true).unwrap();
+            let mut grant = control::HandoffGrant {
+                rule: usage::HandoffRule { agent: "bot".into(), to: "helper".into(), after_secs: 1 },
+                source_device_id: crate::device_id(root).unwrap(),
+                target_device_id: "dev1".into(),
+            };
+            let path = control::handoff_grant_path(root, "bot").unwrap();
+            grant.rule.after_secs = 30;
+            atomic_write(&path, &serde_json::to_vec(&grant).unwrap()).unwrap();
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            assert!(store.list_tasks().unwrap().is_empty(), "a changed timeout must not grant a handoff");
+            grant.rule.after_secs = 1;
+            grant.target_device_id = "other-device".into();
+            atomic_write(&path, &serde_json::to_vec(&grant).unwrap()).unwrap();
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            assert!(store.list_tasks().unwrap().is_empty(), "a different key must not receive the handoff");
+            grant.target_device_id = "dev1".into();
+            atomic_write(&path, &serde_json::to_vec(&grant).unwrap()).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(15), async { tokio::join!(run, trust); }).await.unwrap();
+        let tasks = store.list_tasks().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].assigned_to, "helper");
+        assert_eq!(tasks[0].assigned_device_id.as_deref(), Some("dev1"));
+        assert!(store.inbox("helper").unwrap().0.is_empty());
+        assert!(tasks[0].description.contains("use blue"));
+        assert!(!tasks[0].description.contains("fixture-secret"));
+        assert!(!tasks[0].description.contains("RAW_PRIVATE_FIXTURE_LINE"));
+        let rec = list_runs(root, "bot", 10).pop().unwrap();
+        assert_eq!(rec.end_reason, EndReason::Stopped);
+        assert_eq!(rec.handed_off_to.as_deref(), Some("helper"));
+    }
+
+    fn device_handoff_fixture(store: &Store, device: &str) -> (sentfinder_core::Task, FeedEvent) {
+        let (task, _) = store.create_device_task(sentfinder_core::NewTask {
+            title: "Review the handoff".into(), description: "Check the draft".into(),
+            assigned_to: "bot".into(), created_by: "source".into(), attachments: vec![],
+            action: None, requester_device_id: "source-device".into(),
+        }, device).unwrap();
+        let event = store.read_feed(None, None).unwrap().into_iter()
+            .find(|e| e.kind == FeedKind::TaskCreated && e.task_id.as_deref() == Some(task.id.as_str())).unwrap();
+        (task, event)
+    }
+
+    #[tokio::test]
+    async fn delayed_device_handoff_wakes_the_right_runner_once_after_the_feed_cursor_advances() {
+        let sender_dir = tempfile::tempdir().unwrap();
+        let target_dir = tempfile::tempdir().unwrap();
+        let other_dir = tempfile::tempdir().unwrap();
+        let sender = store_in(sender_dir.path());
+        let target = store_in(target_dir.path());
+        let other = store_in(other_dir.path());
+        let (task, created) = device_handoff_fixture(&sender, &crate::device_id(target_dir.path()).unwrap());
+        let rel = format!("tasks/{}.json", task.id);
+        let bytes = sender.read_rel(&rel).unwrap();
+        // The creation event arrives now, but its task file has not finished syncing yet.
+        target.append_event(created.clone()).unwrap();
+        let mut later = ev("user", created.ts + 1);
+        later.text = "Ordinary wake".into();
+        target.append_event(later).unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let cmd = script(target_dir.path(), "device-handoff-target", &[], 0, 0);
+        run_until(target_dir.path(), wake_opts(cmd.clone()), rx.clone()).await.unwrap();
+        assert_eq!(list_runs(target_dir.path(), "bot", 10).len(), 1);
+        assert!(load_cursor(target_dir.path(), "bot", true).unwrap().since_ts > created.ts);
+        target.write_rel(&rel, &bytes).unwrap();
+        for _ in 0..2 { run_until(target_dir.path(), wake_opts(cmd.clone()), rx.clone()).await.unwrap(); }
+        let runs = list_runs(target_dir.path(), "bot", 10);
+        assert_eq!(runs.len(), 2, "one later wake for the handoff, even after a restart");
+        assert!(runs.iter().any(|r| r.summary.contains("Review the handoff")));
+
+        // Another device with the same handle has both records but must never start the task.
+        other.append_event(created).unwrap();
+        other.write_rel(&rel, &bytes).unwrap();
+        let cmd = script(other_dir.path(), "device-handoff-other", &[], 0, 0);
+        run_until(other_dir.path(), wake_opts(cmd), rx).await.unwrap();
+        assert!(list_runs(other_dir.path(), "bot", 10).is_empty());
+    }
+
+    #[tokio::test]
+    async fn device_handoff_is_revalidated_before_queued_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = store_in(root);
+        let (task, _) = device_handoff_fixture(&store, &crate::device_id(root).unwrap());
+        control::issue(root, "bot", ControlAction::Pause, "user", "hold fixture").unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let cmd = script(root, "device-handoff-done", &[], 0, 0);
+        run_until(root, wake_opts(cmd.clone()), rx.clone()).await.unwrap();
+        assert_eq!(load_queue(root, "bot").len(), 1);
+        store.update_task_status(&task.id, sentfinder_core::TaskStatus::Done).unwrap();
+        control::issue(root, "bot", ControlAction::Resume, "user", "").unwrap();
+        run_until(root, wake_opts(cmd), rx).await.unwrap();
+        assert!(load_queue(root, "bot").is_empty());
+        assert!(list_runs(root, "bot", 10).is_empty(), "completed handoff must not run");
+    }
+
+    #[tokio::test]
+    async fn daily_token_budget_holds_queue_until_raised() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(dir.path());
+        let root = dir.path();
+        let device = crate::device_id(root).unwrap();
+        let mut rollup = sentfinder_core::usage::AgentUsage::new("bot", &device);
+        rollup.day_mut(&sentfinder_core::usage::local_date(now_ms())).tokens_in = 12;
+        sentfinder_core::usage::save_agent_usage(root, &rollup).unwrap();
+        let save_limit = |n| sentfinder_core::usage::save_budgets(root, &[sentfinder_core::usage::Budget {
+            agent: "bot".into(), daily_tokens: Some(n), daily_usd: None,
+        }]).unwrap();
+        save_limit(12);
+        store.post_message("user", "dev1", "@bot budget test", vec![], Platform::Windows).unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let cmd = script(root, "budget", &["hello"], 0, 0);
+        for _ in 0..2 { run_until(root, wake_opts(cmd.clone()), rx.clone()).await.unwrap(); }
+        assert!(list_runs(root, "bot", 10).is_empty());
+        assert_eq!(load_queue(root, "bot").len(), 1);
+        assert_eq!(store.read_activity("bot").unwrap().unwrap().paused_by.as_deref(), Some("budget"));
+        let feed = store.read_feed(None, None).unwrap();
+        assert_eq!(feed.iter().filter(|e| e.text.starts_with('💸')).count(), 1);
+        assert!(feed.iter().any(|e| e.text.contains("on hold — daily budget reached")));
+        save_limit(13);
+        run_until(root, wake_opts(cmd), rx).await.unwrap();
+        assert!(load_queue(root, "bot").is_empty());
+        let rec = list_runs(root, "bot", 10).pop().unwrap();
+        let log = sentfinder_core::replay::load_run_log(root, "bot", rec.started_ms).unwrap();
+        assert!(log.steps.iter().any(|s| s.kind == StepKind::Started));
+        let rollup = sentfinder_core::usage::load_agent_usage(root, "bot", &device);
+        let day = rollup.day(&sentfinder_core::usage::local_date(now_ms())).unwrap();
+        assert_eq!((day.runs, day.completed, day.first_receipt_count), (1, 1, 1));
+    }
+
+    #[tokio::test]
     async fn activity_goes_waking_running_done_and_failed() {
         let dir = tempfile::tempdir().unwrap();
         let store = store_in(dir.path());
@@ -1769,7 +2536,7 @@ mod tests {
         assert_eq!(a.from, vec!["alice".to_string()]);
         assert_eq!(a.event_ids.len(), 1);
         assert_eq!(a.runs_today, 1);
-        assert_eq!(a.tail, vec!["working on it".to_string(), "all good".to_string()]);
+        assert_eq!(a.tail, vec!["2 output line(s) — see the local run log"]);
         assert!(a.finished_ms.is_some() && a.finished_ms >= Some(a.started_ms));
         assert_eq!(a.device_id, crate::device_id(dir.path()).unwrap());
         assert!(!a.device_name.is_empty());
@@ -1782,7 +2549,7 @@ mod tests {
         let a = store.read_activity("bot").unwrap().unwrap();
         assert_eq!(a.state, ActivityState::Failed, "{a:?}");
         assert_eq!(a.exit_code, Some(3));
-        assert_eq!(a.tail, vec!["boom".to_string()]);
+        assert_eq!(a.tail, vec!["1 output line(s) — see the local run log"]);
         assert_eq!(a.runs_today, 2);
 
         // A command that can't start is a Failed run with the reason in the tail
@@ -1816,7 +2583,7 @@ mod tests {
         for _ in 0..200 {
             if let Some(a) = store.read_activity("bot").unwrap()
                 && a.state == ActivityState::Running
-                && a.tail.iter().any(|l| l == "step one done")
+                && a.tail.iter().any(|l| l.starts_with("1 output line(s)"))
             {
                 seen = Some(a);
                 break;
@@ -1935,8 +2702,8 @@ mod tests {
         assert!(out.progress);
         assert_eq!(out.model.as_deref(), Some("m9"));
         assert_eq!(out.steps.len(), 1);
-        assert_eq!((out.steps[0].kind, out.steps[0].title.as_str()), (StepKind::Command, "$ ls -la"));
-        assert_eq!(out.tail, Some(vec!["session_id: abc".to_string()]), "half-written JSON is not shown as output");
+        assert_eq!((out.steps[0].kind, out.steps[0].title.as_str()), (StepKind::Command, "$ command"));
+        assert_eq!(out.tail, Some(vec!["1 output line(s) — see the local run log".to_string()]), "half-written JSON is not counted as output");
         append(&log, "xt\",\"text\":\"hi\"}\n");
         assert!(p.pump(6, false).steps.is_empty(), "text deltas wait for the next event");
         let out = p.pump(7, true);
@@ -1949,7 +2716,8 @@ mod tests {
         let mut plain = LogPump::new(log2.clone(), None);
         append(&log2, "{\"type\":\"text\"}\nhello");
         let out = plain.pump(1, false);
-        assert_eq!(out.tail, Some(vec!["{\"type\":\"text\"}".to_string(), "hello".to_string()]));
+        assert_eq!(out.tail, Some(vec!["1 output line(s) — see the local run log".to_string()]));
+        assert_eq!(plain.pump(2, true).tail, Some(vec!["2 output line(s) — see the local run log".to_string()]));
         assert!(out.steps.is_empty());
     }
 
@@ -2255,7 +3023,8 @@ mod tests {
             let task = tokio::spawn(async move { run_until(&root, opts, rx2).await });
             if replied {
                 wait_until("running", 30, || store.read_activity("bot").unwrap().is_some_and(|a| a.state == ActivityState::Running)).await;
-                store.post_message("bot", "dev1", "@alice working on it", vec![], Platform::Windows).unwrap();
+                let device = crate::device_id(dir.path()).unwrap();
+                store.post_message("bot", &device, "@alice working on it", vec![], Platform::Windows).unwrap();
             }
             task.await.unwrap().unwrap();
             let a = store.read_activity("bot").unwrap().unwrap();
@@ -2283,44 +3052,81 @@ mod tests {
 
     #[tokio::test]
     async fn json_output_becomes_redacted_live_steps_without_raw_tool_output() {
-        // Debug override: parse the script's JSON lines as hermes stream-json.
-        unsafe { std::env::set_var("SENTFINDER_AUTOPILOT_FORMAT", "hermes") };
+        // Let the fixture advertise its dialect rather than changing the process-wide selector
+        // while other autopilot tests are starting their own agents.
         let dir = tempfile::tempdir().unwrap();
-        let store = store_in(dir.path());
+        let root = dir.path();
+        let store = store_in(root);
         store.post_message("alice", "dev1", "@bot go", vec![], Platform::Windows).unwrap();
-        let cmd = script(
-            dir.path(),
-            "json",
-            &[
-                r#"{"type":"system","subtype":"init","model":"fake-model"}"#,
+        let stdout = [
+                r#"{"type":"system","subtype":"init","model":"claude-sonnet-fixture","session_id":"fixture-session"}"#,
                 r#"{"type":"tool_use","name":"terminal","input":{"command":"cargo test --token=abcdef123456"}}"#,
                 r#"{"type":"tool_result","name":"terminal","output":"RAW TOOL OUTPUT","duration_ms":5,"is_error":false}"#,
                 r#"{"type":"text","text":"All good"}"#,
-                r#"{"type":"result","exit_code":0,"text":"All good","duration_ms":10}"#,
+                r#"{"type":"result","exit_code":0,"text":"All good","duration_ms":10,"tokens":{"input":10000,"output":2000,"cache_read":3000,"cache_write":1000}}"#,
                 "plain line",
-            ],
-            0,
-            0,
-        );
+        ].join("\n");
+        std::fs::write(root.join("fixture-out.jsonl"), format!("{stdout}\n")).unwrap();
+        #[cfg(windows)]
+        let (name, fixture) = ("hermes.cmd", r#"@echo off
+if "%~2"=="--help" (
+  echo --format stream-json
+  exit /b 0
+)
+type "%~dp0fixture-out.jsonl"
+"#);
+        #[cfg(not(windows))]
+        let (name, fixture) = ("hermes", r#"#!/bin/sh
+if [ "$2" = --help ]; then
+    printf '%s\n' '--format stream-json'
+    exit 0
+fi
+while IFS= read -r line; do printf '%s\n' "$line"; done < fixture-out.jsonl
+"#);
+        let file = root.join(name);
+        std::fs::write(&file, fixture).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let cmd = vec![file.to_string_lossy().into_owned(), "chat".into(), "-q".into()];
         let (_tx, rx) = watch::channel(false);
-        run_until(dir.path(), wake_opts(cmd), rx).await.unwrap();
-        unsafe { std::env::remove_var("SENTFINDER_AUTOPILOT_FORMAT") };
+        run_until(root, wake_opts(cmd), rx).await.unwrap();
         let a = store.read_activity("bot").unwrap().unwrap();
         let kinds: Vec<StepKind> = a.steps.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [StepKind::Received, StepKind::Started, StepKind::Command, StepKind::Output, StepKind::Message, StepKind::Finished], "{:?}", a.steps);
-        assert_eq!(a.model.as_deref(), Some("fake-model"));
-        assert_eq!(a.tail, vec!["plain line".to_string()]);
+        assert_eq!(a.model.as_deref(), Some("claude-sonnet-fixture"));
+        assert_eq!(a.tail, vec!["1 output line(s) — see the local run log"]);
         let raw = std::fs::read_to_string(dir.path().join(".sentfinder/activity/bot.json")).unwrap();
         assert!(!raw.contains("RAW TOOL OUTPUT") && !raw.contains("abcdef123456"), "{raw}");
-        assert_eq!(list_runs(dir.path(), "bot", 1)[0].steps, 6);
+        let rec = &list_runs(dir.path(), "bot", 1)[0];
+        assert_eq!(rec.steps, 6);
+        assert_eq!(rec.session_id.as_deref(), Some("fixture-session"));
+        assert_eq!(rec.usage.unwrap().total_tokens(), 16_000);
+        assert!((rec.cost_usd.unwrap() - 0.06465).abs() < 1e-10 && rec.cost_estimated);
+        let rollup = usage::load_agent_usage(dir.path(), "bot", &a.device_id);
+        let day = rollup.day(&usage::local_date(rec.finished_ms)).unwrap();
+        assert_eq!((day.tokens_in, day.tokens_out), (14_000, 2_000));
         assert!(a.last_progress_ms > 0);
+    }
+
+    #[test]
+    fn steering_resume_preserves_cli_options_and_rejects_unsafe_session_selectors() {
+        let resume = |args: &[&str]| resume_command(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "id-123").unwrap();
+        assert_eq!(resume(&["hermes", "chat", "-Q", "-q"]), ["hermes", "chat", "--resume", "id-123", "-Q", "-q"]);
+        assert_eq!(resume(&["claude", "--allowedTools", "send_message", "-p"]), ["claude", "--allowedTools", "send_message", "--resume", "id-123", "-p"]);
+        assert_eq!(resume(&["codex", "exec", "--json"]), ["codex", "exec", "--json", "resume", "id-123"]);
+        assert!(resume_command(&["codex".into(), "exec".into()], "--last").is_none());
+        assert!(resume_command(&["custom".into()], "id-123").is_none());
     }
 
     #[test]
     fn run_history_is_newest_first_and_bounded() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..(RUNS_KEPT as i64 + 5) {
-            let rec = RunRecord { started_ms: i, finished_ms: i + 1, summary: format!("s{i}"), end_reason: EndReason::Completed, end_detail: String::new(), exit_code: Some(0), steps: 3 };
+            let rec: RunRecord = serde_json::from_value(serde_json::json!({"started_ms": i, "finished_ms": i + 1,
+                "summary": format!("s{i}"), "end_reason": "completed", "end_detail": "", "exit_code": 0, "steps": 3})).unwrap();
             append_run(dir.path(), "Bot", &rec).unwrap();
         }
         let all = list_runs(dir.path(), "bot", 1000);

@@ -8,28 +8,23 @@
   const queue = [];
 
   const REPO = "https://github.com/huy100408/SentFinder";
-  const LATEST = `${REPO}/releases/latest/download`;
+
   const SF = (window.SF = {
     reduced, isMobile,
     links: {
       repo: REPO,
       releases: `${REPO}/releases`,
-      dmg: `${LATEST}/SentFinder-macos-universal.dmg`,
-      exe: `${LATEST}/SentFinder-windows-x64-setup.exe`,
-      cliMacArm: `${LATEST}/sentfinder-macos-arm64`,
-      cliMacX64: `${LATEST}/sentfinder-macos-x64`,
-      cliWin: `${LATEST}/sentfinder-windows-x64.exe`,
       installMac: "curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash",
       installWin: "irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-windows.ps1 | iex",
       uninstallMac: "curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-macos.sh | bash",
       uninstallWin: "irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-windows.ps1 | iex",
     },
-    os: /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "mac" : /Win/.test(navigator.platform || navigator.userAgent) ? "win" : "other",
+    os: /iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? "ios" : /Mac/.test(navigator.platform || navigator.userAgent) ? "mac" : /Win/.test(navigator.platform || navigator.userAgent) ? "win" : "other",
     register(id, fn) { queue.push({ id, fn }); },
     lenis: null,
   });
 
-  // [data-href="dmg"] etc. → real links (single source of truth for URLs)
+  // [data-href="repo"] etc. → real links (asset links are wired only after the release check)
   const wireLinks = () => {
     document.querySelectorAll("[data-href]").forEach((a) => { const u = SF.links[a.dataset.href]; if (u) a.setAttribute("href", u); });
     document.querySelectorAll("[data-text]").forEach((n) => { const u = SF.links[n.dataset.text]; if (u) n.textContent = u; });
@@ -65,7 +60,7 @@
       document.addEventListener("click", (e) => {
         const a = e.target.closest('a[href^="#"]');
         if (!a || a.getAttribute("href").length < 2) return;
-        const target = document.querySelector(a.getAttribute("href"));
+        const target = document.getElementById(a.hash.slice(1));
         if (!target) return;
         e.preventDefault(); lenis.scrollTo(target, { offset: 0, duration: 1.6 });
       });

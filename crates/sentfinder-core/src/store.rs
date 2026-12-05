@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use rand::RngCore;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -46,6 +46,26 @@ pub struct Store {
 }
 
 struct Inner {}
+
+fn unbound_task_audience(task: &Task) -> Vec<String> {
+    if task.assigned_device_id.is_some() {
+        vec![]
+    } else {
+        vec![task.assigned_to.clone()]
+    }
+}
+
+fn device_task_matches(event: &FeedEvent, task: &Task, agent: &str, device_id: &str) -> bool {
+    event.task_id.as_deref() == Some(task.id.as_str())
+        && task.assigned_to.eq_ignore_ascii_case(agent)
+        && task.assigned_device_id.as_deref() == Some(device_id)
+        && task.created_at == event.ts
+        && task.created_by == event.author
+        && task.title == event.text
+        && task.approval_id.is_none()
+        && task.pipeline_run_id.is_none()
+        && matches!(task.status, TaskStatus::Todo | TaskStatus::InProgress)
+}
 
 impl Store {
     pub fn root(&self) -> &Path {
@@ -387,15 +407,18 @@ impl Store {
                 RuleActionKind::AssignTask => {
                     let agent = act.agent.unwrap_or_else(|| "hermes".into());
                     let desc = act.prompt.unwrap_or_else(|| event.text.clone());
-                    let _ = self.create_task_unlocked(NewTask {
-                        title: desc.chars().take(80).collect(),
-                        description: event.text.clone(),
-                        assigned_to: agent,
-                        created_by: event.author.clone(),
-                        attachments: event.attachments.clone(),
-                        action: None,
-                        requester_device_id: event.device_id.clone(),
-                    })?;
+                    let _ = self.create_task_unlocked(
+                        NewTask {
+                            title: desc.chars().take(80).collect(),
+                            description: event.text.clone(),
+                            assigned_to: agent,
+                            created_by: event.author.clone(),
+                            attachments: event.attachments.clone(),
+                            action: None,
+                            requester_device_id: event.device_id.clone(),
+                        },
+                        None,
+                    )?;
                 }
                 RuleActionKind::TriggerPipeline => {
                     if let Some(pid) = act.pipeline_id {
@@ -478,13 +501,11 @@ impl Store {
     }
 
     pub fn attachment_path(&self, id: &str) -> Result<PathBuf> {
-        let id = validate_rel_path(id).unwrap_or_else(|_| id.to_string());
-        let p = if id.starts_with("attachments/") {
-            self.sf().join(&id)
-        } else {
-            self.sf().join("attachments").join(id)
-        };
-        Ok(p)
+        let id = id.strip_prefix("attachments/").unwrap_or(id);
+        if !crate::util::portable_component(id) {
+            return Err(anyhow!("invalid attachment id"));
+        }
+        self.sync_file_path(&format!("attachments/{id}"), false)
     }
 
     fn write_task_unlocked(&self, task: &Task) -> Result<()> {
@@ -539,7 +560,7 @@ impl Store {
             device_id: String::new(),
             text: format!("task {} -> {:?}", t.id, status),
             mentions: vec![],
-            to_agents: vec![t.assigned_to.clone()],
+            to_agents: unbound_task_audience(&t),
             attachments: vec![],
             task_id: Some(t.id.clone()),
             approval_id: t.approval_id.clone(),
@@ -552,10 +573,36 @@ impl Store {
 
     pub fn create_task(&self, new: NewTask) -> Result<(Task, Option<ApprovalRequest>)> {
         let _g = self.lock();
-        self.create_task_unlocked(new)
+        self.create_task_unlocked(new, None)
     }
 
-    fn create_task_unlocked(&self, new: NewTask) -> Result<(Task, Option<ApprovalRequest>)> {
+    /// Store a handoff for a previously verified agent/device pair. The caller verifies
+    /// the destination; the mutable workspace agent roster is not proof of device identity.
+    /// Handoffs carry context, not an approval action with a legacy handle-only notification.
+    pub fn create_device_task(
+        &self,
+        mut new: NewTask,
+        target_device_id: &str,
+    ) -> Result<(Task, Option<ApprovalRequest>)> {
+        let agent = new.assigned_to.trim().trim_start_matches('@');
+        let invalid =
+            |s: &str| s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control());
+        if invalid(agent) || invalid(target_device_id) {
+            return Err(anyhow!("a valid handoff agent and device id are required"));
+        }
+        if new.action.is_some() {
+            return Err(anyhow!("a device-bound handoff cannot include an approval action"));
+        }
+        new.assigned_to = agent.to_string();
+        let _g = self.lock();
+        self.create_task_unlocked(new, Some(target_device_id))
+    }
+
+    fn create_task_unlocked(
+        &self,
+        new: NewTask,
+        target_device_id: Option<&str>,
+    ) -> Result<(Task, Option<ApprovalRequest>)> {
         let now = now_ms();
         let id = Self::new_task_id();
         let mut task = Task {
@@ -563,6 +610,7 @@ impl Store {
             title: new.title,
             description: new.description,
             assigned_to: new.assigned_to.trim_start_matches('@').to_string(),
+            assigned_device_id: target_device_id.map(str::to_string),
             created_by: new.created_by.clone(),
             status: TaskStatus::Todo,
             handoff_report: None,
@@ -574,7 +622,9 @@ impl Store {
             updated_at: now,
             completed_at: None,
         };
-        let _ = self.ensure_agent_unlocked(&task.assigned_to, None, None);
+        if target_device_id.is_none() {
+            let _ = self.ensure_agent_unlocked(&task.assigned_to, None, None);
+        }
         let mut approval = None;
         if let Some(action) = new.action {
             let ws: WorkspaceFile = self.read_json("workspace.json")?;
@@ -610,15 +660,19 @@ impl Store {
             }
         }
         self.write_task_unlocked(&task)?;
+        let audience = unbound_task_audience(&task);
         let ev = FeedEvent {
-            id: Self::new_event_id(),
+            id: match target_device_id {
+                Some(device) => FeedEvent::device_task_created_id(&task.id, &task.assigned_to, device),
+                None => Self::new_event_id(),
+            },
             ts: now,
             kind: FeedKind::TaskCreated,
             author: new.created_by,
             device_id: new.requester_device_id,
             text: task.title.clone(),
-            mentions: vec![task.assigned_to.clone()],
-            to_agents: vec![task.assigned_to.clone()],
+            mentions: audience.clone(),
+            to_agents: audience,
             attachments: task.attachments.clone(),
             task_id: Some(task.id.clone()),
             approval_id: task.approval_id.clone(),
@@ -664,20 +718,75 @@ impl Store {
     }
 
     pub fn inbox(&self, agent: &str) -> Result<(Vec<FeedEvent>, Vec<Task>)> {
+        self.inbox_for(agent, None)
+    }
+
+    /// Handle-only inbox items plus handoffs addressed to this exact local device and agent.
+    pub fn inbox_for_device(&self, agent: &str, device_id: &str) -> Result<(Vec<FeedEvent>, Vec<Task>)> {
+        self.inbox_for(agent, Some(device_id))
+    }
+
+    /// Re-check a device-bound event against its current persisted task before dispatch.
+    /// Missing, unreadable, mismatched and completed tasks do not yield an automatic wake.
+    pub fn device_task_for_event(
+        &self,
+        event: &FeedEvent,
+        agent: &str,
+        device_id: &str,
+    ) -> Result<Option<Task>> {
+        if !event.targets_device_task(agent, device_id) {
+            return Ok(None);
+        }
+        let Some(id) = event
+            .task_id
+            .as_deref()
+            .filter(|id| crate::util::portable_component(id))
+        else {
+            return Ok(None);
+        };
+        let agent = agent.trim().trim_start_matches('@');
+        let _g = self.lock();
+        Ok(self
+            .read_task_unlocked(id)
+            .ok()
+            .filter(|task| device_task_matches(event, task, agent, device_id)))
+    }
+
+    fn inbox_for(
+        &self,
+        agent: &str,
+        device_id: Option<&str>,
+    ) -> Result<(Vec<FeedEvent>, Vec<Task>)> {
         let _g = self.lock();
         let agent = agent.trim_start_matches('@').to_ascii_lowercase();
         let events = self.read_feed_unlocked(None, None)?;
+        let tasks = self.list_tasks_unlocked()?;
+        let tasks_by_id: HashMap<&str, &Task> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
         let feed: Vec<FeedEvent> = events
             .into_iter()
             .filter(|e| {
+                let task = e.task_id.as_deref().and_then(|id| tasks_by_id.get(id));
+                if e.is_device_task_created() {
+                    return device_id.is_some_and(|device| {
+                        e.targets_device_task(&agent, device)
+                            && task.is_some_and(|task| device_task_matches(e, task, &agent, device))
+                    });
+                }
+                if e.kind == FeedKind::TaskCreated
+                    && task.is_some_and(|t| t.assigned_device_id.is_some())
+                {
+                    return false;
+                }
                 e.to_agents.iter().any(|a| a.eq_ignore_ascii_case(&agent))
                     || e.mentions.iter().any(|a| a.eq_ignore_ascii_case(&agent))
             })
             .collect();
-        let tasks = self.list_tasks_unlocked()?;
         let mut actionable = Vec::new();
         for t in tasks {
             if !t.assigned_to.eq_ignore_ascii_case(&agent) {
+                continue;
+            }
+            if t.assigned_device_id.is_some() && t.assigned_device_id.as_deref() != device_id {
                 continue;
             }
             if t.status == TaskStatus::Done {
@@ -725,7 +834,7 @@ impl Store {
             device_id: device_id.to_string(),
             text: task.title.clone(),
             mentions: vec![],
-            to_agents: vec![task.assigned_to.clone()],
+            to_agents: unbound_task_audience(&task),
             attachments: input.attachments.clone(),
             task_id: Some(task.id.clone()),
             approval_id: task.approval_id.clone(),
@@ -808,6 +917,7 @@ impl Store {
             title: format!("{} step {}", pipe.name, next_idx + 1),
             description: desc,
             assigned_to: step.agent.trim_start_matches('@').to_string(),
+            assigned_device_id: None,
             created_by: run.triggered_by.clone(),
             status: TaskStatus::Todo,
             handoff_report: None,
@@ -865,6 +975,13 @@ impl Store {
 
     pub fn request_approval(&self, input: ApprovalInput) -> Result<ApprovalRequest> {
         let _g = self.lock();
+        // An approval decision is a handle-only wake on older peers. Standalone approvals
+        // still work; they cannot become an alternate automatic route for a bound handoff.
+        if let Some(id) = input.task_id.as_deref()
+            && self.read_task_unlocked(id).is_ok_and(|task| task.assigned_device_id.is_some())
+        {
+            return Err(anyhow!("request approval separately from a device-bound handoff"));
+        }
         self.request_approval_unlocked(input)
     }
 
@@ -1106,6 +1223,7 @@ impl Store {
             title: format!("{} step 1", pipe.name),
             description: desc,
             assigned_to: step0.agent.trim_start_matches('@').to_string(),
+            assigned_device_id: None,
             created_by: by.to_string(),
             status: TaskStatus::Todo,
             handoff_report: None,
@@ -1234,18 +1352,22 @@ impl Store {
             if rel == "local" || rel.starts_with("local/") {
                 continue;
             }
-            if p.is_dir() {
+            let meta = fs::symlink_metadata(&p)?;
+            if crate::util::is_link(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
                 self.walk_manifest(sf, &p, out)?;
                 continue;
             }
             if rel == "feed.jsonl" {
                 continue;
             }
-            if !is_synced_path(&rel) {
+            if !meta.is_file() || !is_synced_path(&rel) {
                 continue;
             }
-            let meta = e.metadata()?;
-            let bytes = fs::read(&p)?;
+            // Streaming + cached hash: attachments can be multi-GB and must not be read into memory.
+            let (sha256, size) = crate::drop::cached_sha256_file(&p)?;
             let mtime_ms = meta
                 .modified()
                 .ok()
@@ -1254,8 +1376,8 @@ impl Store {
                 .unwrap_or(0);
             out.push(ManifestEntry {
                 rel_path: rel,
-                sha256: sha256_hex(&bytes),
-                size: bytes.len() as u64,
+                sha256,
+                size,
                 mtime_ms,
             });
         }
@@ -1300,6 +1422,14 @@ impl Store {
 
     pub fn is_synced_path(&self, rel: &str) -> bool {
         is_synced_path(rel)
+    }
+
+    /// Validated sync destination/source, excluding protected workspace state and link traversal.
+    pub fn sync_file_path(&self, rel: &str, create_parent: bool) -> Result<PathBuf> {
+        if !is_synced_path(rel) || rel.eq_ignore_ascii_case("workspace.json") || rel.contains('~') {
+            return Err(anyhow!("invalid file transfer path"));
+        }
+        crate::util::checked_parent(&self.sf(), rel, create_parent)
     }
 
     /// Write (create or replace) an agent's synced activity record. Output is scrubbed and

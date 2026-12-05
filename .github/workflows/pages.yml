@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'CHANGELOG.md'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -26,6 +27,7 @@ jobs:
           node-version: '22'
       - name: Build static site
         run: |
+          node --test site/build.test.mjs
           node site/build.mjs
           node --check site/app.js
           mkdir -p _pages

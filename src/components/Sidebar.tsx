@@ -117,7 +117,7 @@ export function Sidebar({ state, workspaces, unread, onSwitch, onAdded, activity
                   const local = !!a.device_id && a.device_id === state.this_device_id;
                   const pilot = autopilots.find((x) => normalizeHandle(x.agent) === key);
                   return (
-                    <motion.li key={a.handle} layout="position" {...item} data-live={live ? "true" : undefined}>
+                    <motion.li key={a.handle} layout="position" {...item} data-live={live ? "true" : undefined} data-drop-agent={a.handle}>
                       <AgentAvatar handle={a.handle} />
                       <button type="button" className="sf-roster-text sf-roster-btn" disabled={!onOpenActivity} onClick={onOpenActivity} title={act?.summary || undefined}>
                         <strong>@{a.handle}</strong>

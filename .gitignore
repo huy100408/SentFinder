@@ -4,6 +4,10 @@ node_modules/
 # Frontend build
 dist/
 
+# Python verification scripts
+__pycache__/
+*.pyc
+
 # Rust
 target/
 

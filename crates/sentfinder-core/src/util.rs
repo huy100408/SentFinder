@@ -48,6 +48,9 @@ pub fn validate_rel_path(rel: &str) -> Result<String> {
     if rel.contains('\\') {
         return Err(anyhow!("path must use / separators"));
     }
+    if rel.split('/').any(|part| !portable_component(part)) {
+        return Err(anyhow!("invalid synced path component"));
+    }
     let p = Path::new(rel);
     if p.is_absolute() {
         return Err(anyhow!("absolute paths are not allowed"));
@@ -72,7 +75,7 @@ pub fn validate_rel_path(rel: &str) -> Result<String> {
     if parts.is_empty() {
         return Err(anyhow!("empty path"));
     }
-    if parts[0] == "local" {
+    if parts[0].eq_ignore_ascii_case("local") {
         return Err(anyhow!("local/ is not a synced path"));
     }
     Ok(parts.join("/"))
@@ -80,9 +83,61 @@ pub fn validate_rel_path(rel: &str) -> Result<String> {
 
 pub fn is_synced_path(rel: &str) -> bool {
     match validate_rel_path(rel) {
-        Ok(p) => p != "feed.jsonl" && !p.ends_with(".tmp"),
+        Ok(p) => !p.eq_ignore_ascii_case("feed.jsonl") && !p.to_ascii_lowercase().ends_with(".tmp"),
         Err(_) => false,
     }
+}
+
+/// Reject Windows aliases, alternate data streams and device names on every OS.
+pub(crate) fn portable_component(part: &str) -> bool {
+    if part.is_empty() || part.ends_with(['.', ' ']) || part.chars().any(|c| {
+        c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+    }) {
+        return false;
+    }
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|p| stem.strip_prefix(p).is_some_and(|n| {
+            matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        }))
+}
+
+pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return true; } // includes junctions
+    }
+    meta.file_type().is_symlink()
+}
+
+/// Traverse descendants of a locally controlled directory without following links or junctions.
+pub(crate) fn checked_parent(root: &Path, rel: &str, create: bool) -> Result<PathBuf> {
+    let meta = fs::symlink_metadata(root)?;
+    if !meta.is_dir() || is_link(&meta) { return Err(anyhow!("unsafe root directory")); }
+    let mut path = root.to_path_buf();
+    let mut parts = rel.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if !portable_component(part) { return Err(anyhow!("invalid path component")); }
+        path.push(part);
+        let leaf = parts.peek().is_none();
+        match fs::symlink_metadata(&path) {
+            Ok(m) if !is_link(&m) && if leaf { m.is_file() } else { m.is_dir() } => {}
+            Ok(_) => return Err(anyhow!("unsafe file or directory: {}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && leaf => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+                match fs::create_dir(&path) {
+                    Ok(()) => {},
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {},
+                    Err(e) => return Err(e.into()),
+                }
+                let m = fs::symlink_metadata(&path)?;
+                if !m.is_dir() || is_link(&m) { return Err(anyhow!("unsafe directory")); }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(path)
 }
 
 pub fn normalize_joined(root: &Path, p: &str) -> PathBuf {

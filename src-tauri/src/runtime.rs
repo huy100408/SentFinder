@@ -92,6 +92,8 @@ struct Runtime {
     /// `serve.lock` while this app's node runs; released (file removed) on drop.
     #[allow(dead_code)]
     serve_lock: Option<LockGuard>,
+    #[cfg(desktop)]
+    scheduler: sentfinder_cli::scheduler::Runner,
 }
 
 /// Sync status of one workspace, for the startup screen and sidebar.
@@ -118,6 +120,7 @@ pub struct Manager {
     emit: EmitFn,
     registry: std::sync::Mutex<Vec<RegistryEntry>>,
     runtimes: Mutex<HashMap<String, Runtime>>,
+    #[cfg(desktop)]
     live: std::sync::Mutex<HashMap<String, sentfinder_live::LiveShare>>,
     /// Last activity record seen per (workspace id, agent), to emit `sf://activity` on change.
     activity_seen: std::sync::Mutex<HashMap<(String, String), AgentActivity>>,
@@ -127,6 +130,7 @@ pub struct Manager {
 }
 
 /// A live screen share as the UI sees it.
+#[cfg(desktop)]
 #[derive(Debug, Clone, Serialize)]
 pub struct LiveScreen {
     #[serde(flatten)]
@@ -176,6 +180,7 @@ impl Manager {
             emit,
             registry: std::sync::Mutex::new(registry),
             runtimes: Mutex::new(HashMap::new()),
+            #[cfg(desktop)]
             live: std::sync::Mutex::new(HashMap::new()),
             activity_seen: std::sync::Mutex::new(HashMap::new()),
             activity_ws: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -315,6 +320,8 @@ impl Manager {
         };
         std::fs::create_dir_all(&root)?;
         if let Some(rt) = self.runtimes.lock().await.remove(&ticket.workspace_id) {
+            #[cfg(desktop)]
+            drop(rt.scheduler);
             if let Some(n) = rt.node {
                 n.shutdown().await;
             }
@@ -325,12 +332,15 @@ impl Manager {
         let ws = store.workspace()?;
         let entry = RegistryEntry { id: ws.id.clone(), name: ws.name.clone(), path: root, role: Role::Client };
         self.remember(entry.clone())?;
+        let join_code = ticket.encode()?;
         let rt = Runtime {
+            #[cfg(desktop)]
+            scheduler: sentfinder_cli::scheduler::spawn(entry.path.clone()),
             entry,
             store,
             device_id,
             node: Some(node.clone()),
-            join_code: ticket.encode()?,
+            join_code,
             node_state: NodeState::Running,
             serve_lock: Some(serve_lock),
         };
@@ -352,9 +362,18 @@ impl Manager {
             Role::Host => String::new(),
         };
         let node_state = if self.networking { NodeState::Starting } else { NodeState::Disabled };
-        let rt = Runtime { entry: entry.clone(), store, device_id, node: None, join_code, node_state, serve_lock: None };
+        let mut runtimes = self.runtimes.lock().await;
+        if let Some(rt) = runtimes.get(&entry.id) {
+            return Ok(summary_of(rt));
+        }
+        let rt = Runtime {
+            #[cfg(desktop)]
+            scheduler: sentfinder_cli::scheduler::spawn(entry.path.clone()),
+            entry: entry.clone(), store, device_id, node: None, join_code, node_state, serve_lock: None,
+        };
         let summary = summary_of(&rt);
-        self.runtimes.lock().await.insert(entry.id.clone(), rt);
+        runtimes.insert(entry.id.clone(), rt);
+        drop(runtimes);
         if self.networking {
             let me = self.clone();
             tokio::spawn(async move { me.connect_loop(entry).await });
@@ -736,6 +755,7 @@ impl Manager {
     }
 
     /// Live screen shares in a workspace (this device's and peers').
+    #[cfg(desktop)]
     pub async fn list_live_screens(&self, id: &str) -> Result<Vec<LiveScreen>> {
         let root = self.workspace_root(id).await?;
         let now = now_ms();
@@ -755,6 +775,7 @@ impl Manager {
     }
 
     /// Start sharing this device's primary screen into the workspace.
+    #[cfg(desktop)]
     pub async fn start_live_share(&self, id: &str, interval_ms: Option<u64>, note: Option<String>) -> Result<()> {
         if self.live.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
             return Ok(());
@@ -779,6 +800,7 @@ impl Manager {
     }
 
     /// Stop this device's share (no-op when not sharing).
+    #[cfg(desktop)]
     pub async fn stop_live_share(&self, id: &str) -> Result<()> {
         let share = self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         let Some(share) = share else { return Ok(()) };
@@ -862,6 +884,7 @@ impl Manager {
     }
 
     /// Stop the external process syncing this workspace so the app's node can start.
+    #[cfg(desktop)]
     pub async fn take_over_serve(&self, id: &str) -> Result<()> {
         let root = {
             let rts = self.runtimes.lock().await;
@@ -934,14 +957,23 @@ impl Manager {
         Ok(self.handle(id).await?.0)
     }
 
+    pub(crate) async fn drop_route(&self, id: &str) -> Result<(Arc<Store>, Option<Node>)> {
+        let (store, _, node) = self.handle(id).await?;
+        Ok((store, node))
+    }
+
     pub async fn shutdown(&self) {
         self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(desktop)]
         let shares: Vec<_> = self.live.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, s)| s).collect();
+        #[cfg(desktop)]
         for s in shares {
             let _ = tokio::task::spawn_blocking(move || s.stop()).await;
         }
         let mut rts = self.runtimes.lock().await;
         for (_, rt) in rts.drain() {
+            #[cfg(desktop)]
+            drop(rt.scheduler);
             if let Some(n) = rt.node {
                 n.shutdown().await;
             }

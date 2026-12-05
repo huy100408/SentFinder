@@ -1,0 +1,11 @@
+.rp-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.rp-run-actions { margin-block: .35rem; }
+.rp-run-actions p, .rp-viewer p { margin-block: .35rem; }
+.rp-viewer { display: grid; gap: .6rem; color: var(--ink); }
+.rp-summary, .rp-steps p, .rp-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-preview { max-height: 45vh; overflow: auto; margin: 0; padding: .7rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg); }
+.rp-steps { display: flex; flex-direction: column-reverse; list-style: none; overflow: auto; max-height: 45vh; margin: 0; padding: 0; }
+.rp-steps li { padding: .55rem .35rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.rp-steps li[aria-current] { background: var(--bg-elev); }
+.rp-time, .rp-viewer small { color: var(--muted); }
+.rp-error { color: var(--danger); }

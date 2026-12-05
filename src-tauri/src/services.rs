@@ -488,6 +488,10 @@ impl Services {
         self.configs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|c| c.workspace_id == ws).cloned().collect()
     }
 
+    pub(crate) fn schedule_agents(&self, ws: &str) -> Vec<String> {
+        self.configs_for(ws).into_iter().filter(|c| c.enabled).map(|c| c.agent).collect()
+    }
+
     fn all_configs(&self) -> Vec<AutopilotConfig> {
         self.configs.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -750,6 +754,23 @@ impl Services {
         }
         self.changed();
         self.status_of(ws, &agent).await
+    }
+
+    /// Template setup may add a disabled preset, never overwrite an existing config or start a task.
+    #[cfg(desktop)]
+    pub(crate) fn insert_disabled_preset(&self, mut config: AutopilotConfig) -> Result<bool> {
+        config.enabled = false;
+        let mut locked = self.configs.lock().unwrap_or_else(|e| e.into_inner());
+        if locked.iter().any(|c| c.workspace_id == config.workspace_id && c.agent == config.agent) {
+            return Ok(false);
+        }
+        let mut next = locked.clone();
+        next.push(config);
+        save_configs(&self.data_dir, &next)?;
+        *locked = next;
+        drop(locked);
+        self.changed();
+        Ok(true)
     }
 
     /// Set (or clear, with `None`) the model and run timeout of a configured autopilot. A running
@@ -1298,11 +1319,14 @@ mod tests {
         // The Idle record is published by the autopilot itself.
         wait_for("idle activity", || store.read_activity("bot").unwrap().is_some_and(|a| a.state == ActivityState::Idle)).await;
 
-        // A message for @bot wakes the real agent process; activity ends Done with its output.
+        // A message for @bot wakes the real agent. Only the local log gets its stdout.
         e.m.post_message(&e.ws, "@bot please help", vec![]).await.unwrap();
         wait_for("activity done", || store.read_activity("bot").unwrap().is_some_and(|a| a.state == ActivityState::Done)).await;
         let a = store.read_activity("bot").unwrap().unwrap();
-        assert_eq!(a.tail, vec!["agent did the thing".to_string()]);
+        assert_eq!(a.tail, vec!["1 output line(s) — see the local run log".to_string()]);
+        assert!(!serde_json::to_string(&a).unwrap().contains("agent did the thing"));
+        let log = std::fs::read_to_string(sentfinder_cli::autopilot::log_path(&e.root, "bot")).unwrap();
+        assert!(log.contains("agent did the thing"));
         assert_eq!(a.platform, if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" });
         let listed = e.svc.list_autopilots(&e.ws).await.unwrap();
         assert_eq!(listed[0].activity.as_ref().unwrap().state, ActivityState::Done);

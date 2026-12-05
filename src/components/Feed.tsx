@@ -9,11 +9,14 @@ import * as api from "../lib/api";
 import { consecutive, feedAuthor, freshIds, isLiveAnnouncement, isOwnEvent, routeReplies, statusChip, trimBlankEdges } from "../lib/feed";
 import { mentionParts } from "../lib/mentions";
 import { splitLogBlocks } from "../lib/logdetect";
+import { replayAttachment } from "../lib/replay";
+import { isFileDropNotice } from "../lib/drop";
 import { useStickToBottom } from "../lib/useStickToBottom";
 import type { ApprovalRequest, FeedEvent, FeedKind, PipelineRun, WorkspaceState } from "../lib/types";
 import { AgentAvatar } from "./AgentAvatar";
 import { LogBlock } from "./LogBlock";
 import { Modal } from "./Modal";
+import { SharedRunReplay } from "./RunActions";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -55,6 +58,7 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
   const [lightbox, setLightbox] = useState<{ src: string; open: boolean } | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [openReports, setOpenReports] = useState<Record<string, string>>({});
+  const [openReplay, setOpenReplay] = useState<string | null>(null);
   const attempted = useRef(new Set<string>());
   const known = useRef<Set<string> | null>(null);
   const lastHighlight = useRef<string | null>(null);
@@ -69,7 +73,7 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
 
   useEffect(() => {
     let cancelled = false;
-    const ids = new Set(events.flatMap((e) => e.attachments));
+    const ids = new Set(events.flatMap((e) => replayAttachment(e) || isFileDropNotice(e) ? [] : e.attachments));
     void (async () => {
       const results = await Promise.all([...ids].filter((id) => !attempted.current.has(id)).map(async (id) => {
         try { return [id, await api.convertFileSrc(await api.attachmentPath(state.summary.id, id))] as const; }
@@ -125,6 +129,7 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
             </div>
           </motion.div>;
           const run = ev.pipeline_run_id ? runs.get(ev.pipeline_run_id) : undefined;
+          const replay = replayAttachment(ev);
           const own = isOwnEvent(ev, agentHandles, state.this_device_id);
           const KindIcon = KIND_ICON[ev.kind];
           const animate = fresh.has(ev.id) && !reduce;
@@ -141,7 +146,8 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
               {ev.text && <EventBody text={ev.text} />}
               {!!ev.to_agents.length && <div className="fd-woken" title="Agents notified by this event"><Zap size={13} aria-hidden /> Woke {ev.to_agents.map((a) => `@${a.replace(/^@/, "")}`).join(", ")}</div>}
               {isLiveAnnouncement(ev.text) && <button type="button" className="fd-action" onClick={onOpenLive}><Radio size={14} aria-hidden /> View live screens</button>}
-              {!!ev.attachments.length && <div className="fd-files">{ev.attachments.map((id) => thumbs[id]
+              {replay && <button type="button" className="fd-action" onClick={() => setOpenReplay(replay)}><FileText size={14} aria-hidden /> Open replay</button>}
+              {!replay && !!ev.attachments.length && <div className="fd-files">{ev.attachments.map((id) => !isFileDropNotice(ev) && thumbs[id]
                 ? <button type="button" key={id} className="fd-thumb" onClick={() => setLightbox({ src: thumbs[id], open: true })} aria-label="Open attachment"><img src={thumbs[id]} alt="Attachment" loading="lazy" /></button>
                 : <span key={id} className="fd-tag">Attachment · {id.slice(0, 8)}</span>)}</div>}
               {ev.kind === "report" && ev.report_path && <button type="button" className="fd-link" onClick={async () => {
@@ -164,6 +170,7 @@ export function Feed({ events, state, highlightId, onOpenLive, onError }: {
     <Modal open={Boolean(lightbox?.open)} wide title="Attachment" onClose={() => setLightbox((l) => (l ? { ...l, open: false } : l))}>
       {lightbox && <img src={lightbox.src} className="fd-lightbox-img" alt="Crew attachment" />}
     </Modal>
+    {openReplay && <SharedRunReplay key={openReplay} workspaceId={state.summary.id} attachmentId={openReplay} close={() => setOpenReplay(null)} />}
   </motion.div>;
 }
 

@@ -11,6 +11,28 @@ fn sf(args: &[&str]) -> String {
 }
 
 #[test]
+fn cli_steering_and_handoff_emit_signed_payloads() {
+    use sentfinder_cli::control::{ControlAction, ControlRequest, signing_bytes};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    sf(&["init", dir, "--name", "Engine control fixture"]);
+    sf(&["control", dir, "steer", "bot", "--text", "Use the blue fixture"]);
+    sf(&["control", dir, "handoff", "bot", "--to", "helper", "--reason", "run stalled"]);
+    let dir = tmp.path().join(".sentfinder/control/bot");
+    let requests: Vec<ControlRequest> = std::fs::read_dir(dir).unwrap().map(|e| {
+        serde_json::from_slice(&std::fs::read(e.unwrap().path()).unwrap()).unwrap()
+    }).collect();
+    assert_eq!(requests.len(), 2);
+    let steer = requests.iter().find(|r| r.action == ControlAction::Steer).unwrap();
+    let handoff = requests.iter().find(|r| r.action == ControlAction::Handoff).unwrap();
+    assert_eq!(steer.text, "Use the blue fixture");
+    assert_eq!(handoff.to, "helper");
+    for req in &requests {
+        assert!(sentfinder_net::verify_device_sig(&req.from_device, &signing_bytes(req), &req.sig));
+    }
+}
+
+#[test]
 fn control_trust_and_activity_commands() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_str().unwrap();

@@ -8,6 +8,7 @@ import { LilFinderMascot } from "./LilFinderMascot";
 import { AssignmentCards } from "./AssignmentCards";
 import { FinderModelSettings } from "./FinderModelSettings";
 import { VoiceButton } from "./VoiceButton";
+import { VoiceSummarySettingsPanel } from "./VoiceSummarySettings";
 
 type Exchange = ChatMessage & { id: string; assignments?: Assignment[]; dispatched?: number };
 export type FinderTab = "catchup" | "chat" | "settings";
@@ -22,8 +23,9 @@ function TypingDots() {
   return <span className="lf-typing" aria-hidden="true"><i /><i /><i /></span>;
 }
 
-export function LilFinderPanel({ workspaceId, onClose, onThinking, notify, initialTab = "catchup" }: {
+export function LilFinderPanel({ workspaceId, agents = [], onClose, onThinking, notify, initialTab = "catchup" }: {
   workspaceId: string; onClose: () => void; onThinking: (busy: boolean) => void; notify: (text: string) => void;
+  agents?: string[];
   /** Tab to show; changing it while the panel is open switches tabs. */
   initialTab?: FinderTab;
 }) {
@@ -123,7 +125,10 @@ export function LilFinderPanel({ workspaceId, onClose, onThinking, notify, initi
           {settings && !settings.has_key && <p className="lf-note">Chat needs an API key. <button type="button" className="lf-link" onClick={() => setTab("settings")}>Open settings</button></p>}
           <div ref={chatTail} />
         </>}
-        {tab === "settings" && <FinderModelSettings value={settings} onSaved={(s) => { setSettings(s); notify("AI settings saved."); }} />}
+        {tab === "settings" && <>
+          <FinderModelSettings value={settings} onSaved={(s) => { setSettings(s); notify("AI settings saved."); }} />
+          {api.isTauri() && <VoiceSummarySettingsPanel key={workspaceId} workspaceId={workspaceId} agents={agents} />}
+        </>}
         {failure?.tab === tab && <p className="lf-error" role="alert">{failure.text}</p>}
       </motion.div></AnimatePresence>
     </div>

@@ -84,6 +84,29 @@ pub fn set_key(key: Option<String>) -> Result<VoiceSettings> {
     get_settings()
 }
 
+/// Shown when speech is requested but no Fish Audio key is configured.
+pub const NO_KEY_MESSAGE: &str = "Add a Fish Audio key in Settings";
+
+/// The configured Fish Audio key (environment first, then the saved key file), if any.
+pub fn current_key() -> Result<Option<String>> {
+    match env_key() {
+        Some(key) => Ok(Some(key)),
+        None => file_key(),
+    }
+}
+
+/// Production Fish Audio endpoint.
+pub fn fish_endpoint() -> &'static str {
+    ENDPOINT
+}
+
+/// Speak `text` with an explicit key and endpoint (the key may be absent: that is a clear error).
+/// Used by voice summaries so the HTTP boundary can be pointed at a local fixture in tests.
+pub fn speak_with(key: Option<&str>, endpoint: &str, text: &str) -> Result<Vec<u8>> {
+    let key = key.context(NO_KEY_MESSAGE)?;
+    FishVoice::new(key).speak_at(endpoint, text)
+}
+
 pub fn speak(text: &str) -> Result<Vec<u8>> {
     let key = match env_key() {
         Some(key) => Some(key),

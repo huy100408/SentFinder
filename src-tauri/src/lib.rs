@@ -1,19 +1,44 @@
 //! SentFinder Tauri app: thin command layer over [`runtime::Manager`] and [`services::Services`].
 
+#[cfg(desktop)]
 mod permissions;
+#[cfg(desktop)]
+mod drop_handoff;
+#[cfg(desktop)]
+mod engine;
+#[cfg(desktop)]
+pub mod notify;
+#[cfg(desktop)]
+mod replay;
+#[cfg(mobile)]
+mod mobile;
+#[cfg(mobile)]
+pub use mobile::run;
 mod runtime;
+#[cfg(desktop)]
+mod schedules;
+#[cfg(desktop)]
 mod services;
+mod stats;
+#[cfg(desktop)]
+mod templates;
+#[cfg(desktop)]
+mod voice_summary;
 #[cfg(desktop)]
 mod updates;
 
+#[cfg(desktop)]
 use permissions::Permission;
 use runtime::{ClipboardPayload, Manager, SyncStatus, WorkspaceState, WorkspaceSummary};
+#[cfg(desktop)]
 use sentfinder_cli::autopilot::RunRecord;
+#[cfg(desktop)]
 use sentfinder_cli::control::{ControlRequest, TrustEntry};
 use sentfinder_core::activity::AgentActivity;
 use sentfinder_core::lilfinder::{Assignment, ChatReply, ChatTurn, Summary};
 use sentfinder_core::llm::LlmSettings;
 use sentfinder_core::{ApprovalRequest, FeedEvent, LilFinderDigest, Pipeline, PipelineRun, Rule, Task, WorkspaceFile};
+#[cfg(desktop)]
 use services::{AgentCli, AutopilotStatus, Services, StartupStatus};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager as _, State};
@@ -25,6 +50,7 @@ fn err(e: anyhow::Error) -> String {
 }
 
 struct App(Arc<Manager>);
+#[cfg(desktop)]
 struct Svc(Arc<Services>);
 
 /// Let the webview load attachments of this workspace through the asset protocol.
@@ -33,6 +59,7 @@ async fn allow_assets(app: &AppHandle, m: &Manager, workspace_id: &str) {
         let _ = app
             .asset_protocol_scope()
             .allow_directory(root.join(".sentfinder").join("attachments"), true);
+        #[cfg(desktop)]
         let _ = app
             .asset_protocol_scope()
             .allow_directory(root.join(".sentfinder").join("live"), true);
@@ -40,6 +67,7 @@ async fn allow_assets(app: &AppHandle, m: &Manager, workspace_id: &str) {
 }
 
 /// Called by `main` before the app starts: runs the one-shot permission probe if requested.
+#[cfg(desktop)]
 pub fn run_permission_probe_if_requested() -> bool {
     permissions::run_probe_if_requested()
 }
@@ -222,16 +250,19 @@ async fn quick_drop_send(
     Ok(ev)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn list_live_screens(st: State<'_, App>, workspace_id: String) -> Res<Vec<runtime::LiveScreen>> {
     st.0.list_live_screens(&workspace_id).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn start_live_share(st: State<'_, App>, workspace_id: String, interval_ms: Option<u64>, note: Option<String>) -> Res<()> {
     st.0.start_live_share(&workspace_id, interval_ms, note).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn stop_live_share(st: State<'_, App>, workspace_id: String) -> Res<()> {
     st.0.stop_live_share(&workspace_id).await.map_err(err)
@@ -247,17 +278,20 @@ async fn sync_status(st: State<'_, App>) -> Res<Vec<SyncStatus>> {
     Ok(st.0.sync_status().await)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn detect_agent_clis(svc: State<'_, Svc>) -> Res<Vec<AgentCli>> {
     let svc = svc.0.clone();
     tauri::async_runtime::spawn_blocking(move || svc.detect_agent_clis()).await.map_err(|e| e.to_string())
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn list_autopilots(svc: State<'_, Svc>, workspace_id: String) -> Res<Vec<AutopilotStatus>> {
     svc.0.list_autopilots(&workspace_id).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn set_autopilot(
     svc: State<'_, Svc>,
@@ -270,6 +304,7 @@ async fn set_autopilot(
 }
 
 /// Set (or clear with null) the model and run timeout (seconds) of a configured autopilot.
+#[cfg(desktop)]
 #[tauri::command]
 async fn set_autopilot_options(
     svc: State<'_, Svc>,
@@ -282,26 +317,31 @@ async fn set_autopilot_options(
 }
 
 /// Ask `agent`'s autopilot (any device) to `pause` | `resume` | `stop_run`; signed with this device's key.
+#[cfg(desktop)]
 #[tauri::command]
 async fn control_agent(svc: State<'_, Svc>, workspace_id: String, agent: String, action: String, reason: String) -> Res<ControlRequest> {
     svc.0.control_agent(&workspace_id, &agent, &action, &reason).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn list_trusted(svc: State<'_, Svc>, workspace_id: String) -> Res<Vec<TrustEntry>> {
     svc.0.list_trusted(&workspace_id).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn set_trusted(svc: State<'_, Svc>, workspace_id: String, agent: String, device_id: String, trusted: bool) -> Res<()> {
     svc.0.set_trusted(&workspace_id, &agent, &device_id, trusted).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn list_runs(svc: State<'_, Svc>, workspace_id: String, agent: String) -> Res<Vec<RunRecord>> {
     svc.0.list_runs(&workspace_id, &agent).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn local_device_id(svc: State<'_, Svc>, workspace_id: String) -> Res<String> {
     svc.0.local_device_id(&workspace_id).await.map_err(err)
@@ -313,28 +353,33 @@ fn restart_app(app: AppHandle) {
     app.restart();
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn remove_autopilot(svc: State<'_, Svc>, workspace_id: String, agent: String) -> Res<()> {
     svc.0.remove_autopilot(&workspace_id, &agent).await.map_err(err)
 }
 
 /// Terminate the external process (`sentfinder serve` / `sentfinder autopilot`) and run it in the app.
+#[cfg(desktop)]
 #[tauri::command]
 async fn take_over(svc: State<'_, Svc>, workspace_id: String, what: String, agent: Option<String>) -> Res<()> {
     svc.0.take_over(&workspace_id, &what, agent).await.map_err(err)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn startup_status(svc: State<'_, Svc>) -> Res<StartupStatus> {
     Ok(svc.0.startup_status().await)
 }
 
 /// Start everything (idempotent) and return the final status; progress arrives as `sf://startup`.
+#[cfg(desktop)]
 #[tauri::command]
 async fn run_startup(svc: State<'_, Svc>) -> Res<StartupStatus> {
     Ok(svc.0.run_startup().await)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn get_permissions(svc: State<'_, Svc>) -> Res<Vec<Permission>> {
     let svc = svc.0.clone();
@@ -342,6 +387,7 @@ async fn get_permissions(svc: State<'_, Svc>) -> Res<Vec<Permission>> {
 }
 
 /// Ask the OS for a permission (system prompt) and return the refreshed list.
+#[cfg(desktop)]
 #[tauri::command]
 async fn request_permission(app: AppHandle, svc: State<'_, Svc>, id: String) -> Res<Vec<Permission>> {
     if !permissions::is_known(&id) {
@@ -371,6 +417,7 @@ async fn request_permission(app: AppHandle, svc: State<'_, Svc>, id: String) -> 
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn open_permission_settings(id: String) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || permissions::open_settings(&id)).await.map_err(|e| e.to_string())?
@@ -433,13 +480,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let show = MenuItem::with_id(app, "show", "Show SentFinder", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit SentFinder", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let clipboard = MenuItem::with_id(app, "clipboard-picker", "Send clipboard to device…", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &clipboard, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("SentFinder")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
+            "clipboard-picker" => drop_handoff::open_picker(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -456,6 +505,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Stop autopilots (killing running agents), then the sync nodes. Safe to call twice.
+#[cfg(desktop)]
 fn shutdown_services(app: &AppHandle) {
     let (Some(m), Some(s)) = (app.try_state::<App>(), app.try_state::<Svc>()) else { return };
     let (m, s) = (m.0.clone(), s.0.clone());
@@ -537,7 +587,7 @@ fn open_quick_drop(app: &AppHandle) {
     let _ = app.emit_to("quickdrop", "sf://quick-drop", serde_json::json!({}));
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(desktop)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -572,13 +622,17 @@ pub fn run() {
         use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
         let quick_drop = Shortcut::new(Some(Modifiers::SUPER.union(Modifiers::SHIFT)), Code::KeyB);
         let quick_drop_ctrl = Shortcut::new(Some(Modifiers::CONTROL.union(Modifiers::SHIFT)), Code::KeyB);
+        let clipboard = drop_handoff::clipboard_shortcut();
         builder = builder
             .plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(move |app, shortcut, event| {
-                        if event.state() == ShortcutState::Pressed
-                            && (shortcut == &quick_drop || shortcut == &quick_drop_ctrl)
-                        {
+                        if event.state() != ShortcutState::Pressed {
+                            return;
+                        }
+                        if shortcut == &clipboard {
+                            drop_handoff::open_picker(app);
+                        } else if shortcut == &quick_drop || shortcut == &quick_drop_ctrl {
                             open_quick_drop(app);
                         }
                     })
@@ -597,6 +651,7 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+
             });
     }
 
@@ -604,7 +659,11 @@ pub fn run() {
         .setup(move |app| {
             let data_dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
+            // Native approval notifications hook the same event stream as the UI.
+            let notifier = notify::Notifier::new(handle.clone(), data_dir.clone());
+
             let emit: runtime::EmitFn = Arc::new(move |name, payload| {
+                notifier.on_event(name, &payload);
                 let _ = handle.emit(name, payload);
             });
             let manager = Manager::new(data_dir.clone(), true, emit.clone());
@@ -643,6 +702,10 @@ pub fn run() {
                 if let Err(e) = app.global_shortcut().register(accel) {
                     tracing::warn!("could not register {accel}: {e}");
                 }
+                if let Err(e) = app.global_shortcut().register(drop_handoff::clipboard_shortcut()) {
+                    tracing::warn!("could not register clipboard shortcut: {e}");
+                }
+                drop_handoff::spawn_receiver(app.handle().clone(), manager.clone());
             }
             #[cfg(not(desktop))]
             let _ = background;
@@ -651,6 +714,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 manager.spawn_activity_poller();
+                stats::spawn_uptime_sampler(manager.clone());
                 svc.resolve_login_path().await;
                 manager.start_all().await;
                 for s in manager.list().await {
@@ -683,6 +747,15 @@ pub fn run() {
             get_voice_settings,
             set_voice_key,
             speak_finder_reply,
+            voice_summary::get_voice_summary_settings,
+            voice_summary::set_voice_summary_settings,
+            voice_summary::poll_voice_summary,
+            templates::list_templates,
+            templates::inspect_template,
+            templates::export_template,
+            templates::save_workspace_template,
+            templates::apply_template,
+            templates::apply_workspace_device_template,
             lil_finder_summarize,
             lil_finder_chat,
             lil_finder_dispatch,
@@ -691,6 +764,11 @@ pub fn run() {
             read_clipboard,
             quick_drop_send,
             hide_quick_drop,
+            drop_handoff::plan_drop,
+            drop_handoff::send_files,
+            drop_handoff::send_clipboard,
+            drop_handoff::get_drop_settings,
+            drop_handoff::set_drop_settings,
             list_live_screens,
             start_live_share,
             stop_live_share,
@@ -701,6 +779,10 @@ pub fn run() {
             set_autopilot,
             set_autopilot_options,
             control_agent,
+            engine::steer_agent,
+            engine::handoff_task,
+            engine::get_handoff,
+            engine::set_handoff,
             list_trusted,
             set_trusted,
             list_runs,
@@ -715,8 +797,26 @@ pub fn run() {
             get_permissions,
             request_permission,
             open_permission_settings,
+            notify::get_notify_settings,
+            notify::set_notify_settings,
+            replay::get_run_log,
+            replay::run_markdown,
+            replay::save_run_markdown,
+            replay::share_run,
+            replay::read_shared_run,
+            schedules::list_schedules,
+            schedules::save_schedule,
+            schedules::approve_schedule,
+            schedules::delete_schedule,
+            schedules::run_schedule_now,
+            schedules::next_runs,
             get_autostart,
-            set_autostart
+            set_autostart,
+            stats::get_stats,
+            stats::get_prices,
+            stats::set_prices,
+            stats::get_budgets,
+            stats::set_budgets
         ])
         .build(tauri::generate_context!())
         .expect("error while building SentFinder")

@@ -96,6 +96,50 @@ fn opts(name: &str, platform: Platform, relay: RelayMap) -> NodeOptions {
     }
 }
 
+async fn verify_device_handoffs(host: &Node, source: &Arc<Store>, client: &Node, receiver: &Store) -> Result<()> {
+    use sentfinder_core::drop::{read_manifest, DropSettings};
+    use sentfinder_net::handoff::{deliver_files, receive_clipboard, send_clipboard, send_files_on_route, Clipboard};
+
+    let sender = host.endpoint_id();
+    let target = client.endpoint_id();
+    source.ensure_agent("receiver", None, Some(target.clone()))?;
+    receiver.ensure_agent("receiver", None, Some(target.clone()))?;
+    let incoming = DropSettings { accept_files: true, accept_clipboard: true, accept_from: Some(vec![sender.clone()]), ..Default::default() };
+    let file = source.root().join("multichunk.bin");
+    let data = vec![0xC3; 17 * 1024 * 1024];
+    std::fs::write(&file, &data)?;
+    let (notice, drop) = send_files_on_route(source.clone(), Some(host.clone()), "receiver".into(),
+        vec![file.to_string_lossy().into_owned()], true, |_| {}).await?;
+    assert_eq!(notice.kind, sentfinder_core::FeedKind::System);
+    assert_eq!(drop.to_device, target);
+    let attachment = format!("attachments/{}", drop.files[0].attachment);
+    host.push_paths(vec![format!("drops/{}.json", drop.id), attachment.clone()]).await?;
+    wait_until(Duration::from_secs(30), || async {
+        read_manifest(receiver, &drop.id).is_some()
+            && receiver.sync_file_path(&attachment, false).is_ok_and(|path| path.is_file())
+    }).await?;
+    let now = sentfinder_core::now_ms();
+    assert!(deliver_files(receiver, &DropSettings::default(), now)?.is_empty());
+    assert_eq!(deliver_files(receiver, &incoming, now)?.len(), 1);
+    assert_eq!(std::fs::read(receiver.root().join("inbox/receiver/multichunk.bin"))?, data);
+    assert!(deliver_files(receiver, &incoming, now)?.is_empty());
+
+    let text = "SentFinder clipboard handoff fixture";
+    send_clipboard(source, &target, Clipboard::Text(text.into()), now)?;
+    let rel = source.manifest()?.into_iter().find(|entry| entry.rel_path.starts_with(&format!("clipboard/{target}/")))
+        .ok_or_else(|| anyhow::anyhow!("missing clipboard envelope"))?.rel_path;
+    let envelope = source.read_rel(&rel)?;
+    assert!(!String::from_utf8_lossy(&envelope).contains(text));
+    host.push_paths(vec![rel.clone()]).await?;
+    wait_until(Duration::from_secs(15), || async { receiver.read_rel(&rel).is_ok() }).await?;
+    assert_eq!(receiver.read_rel(&rel)?, envelope);
+    assert!(receive_clipboard(receiver, &DropSettings::default(), now)?.is_none());
+    assert_eq!(receive_clipboard(receiver, &incoming, now)?, Some((sender, Clipboard::Text(text.into()))));
+    receiver.write_rel(&rel, &envelope)?; // an older peer can still send the same envelope
+    assert!(receive_clipboard(receiver, &incoming, now)?.is_none());
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cross_network_png_approval_pipeline_digest() -> Result<()> {
     let (map, relay_url, _server) = run_relay_server().await?;
@@ -281,8 +325,16 @@ async fn cross_network_png_approval_pipeline_digest() -> Result<()> {
     .await?;
 
     for step in 0..3 {
+        let run_path = format!("pipeline_runs/{}.json", run.id);
+        // The handoff report and the updated run are separate sync files. The report
+        // may arrive first, so wait for the host to see the new task ID before using it.
+        wait_until(Duration::from_secs(30), || async {
+            host_store.read_rel(&run_path).ok()
+                .and_then(|bytes| serde_json::from_slice::<sentfinder_core::PipelineRun>(&bytes).ok())
+                .is_some_and(|r| r.step_tasks.len() > step)
+        }).await?;
         let run_now: sentfinder_core::PipelineRun =
-            serde_json::from_slice(&host_store.read_rel(&format!("pipeline_runs/{}.json", run.id))?)?;
+            serde_json::from_slice(&host_store.read_rel(&run_path)?)?;
         let task_id = run_now.step_tasks[step].clone();
         let (st, nd): (Arc<Store>, Node) = if step % 2 == 0 {
             (host_store.clone(), host.clone())
@@ -381,6 +433,7 @@ async fn cross_network_png_approval_pipeline_digest() -> Result<()> {
     );
     assert!(digest.pending_approvals.is_empty());
 
+    verify_device_handoffs(&host, &host_store, &client, &client_store).await?;
     client.shutdown().await;
     host.shutdown().await;
     Ok(())

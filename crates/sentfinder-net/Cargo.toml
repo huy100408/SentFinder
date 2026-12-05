@@ -24,6 +24,9 @@ mdns-sd = { workspace = true }
 notify = { workspace = true }
 bytes = { workspace = true }
 uuid = { workspace = true }
+tempfile = { workspace = true }
+curve25519-dalek = "5.1"
+ring = "0.17"
 
 [features]
 # Enables `RelayChoice::TestRelay` (in-process relay with self-signed TLS) for tests only.
@@ -33,7 +36,6 @@ test-utils = ["iroh/test-utils"]
 # Enable our own test-utils feature for integration tests.
 sentfinder-net = { path = ".", features = ["test-utils"] }
 iroh = { workspace = true, features = ["test-utils"] }
-tempfile = { workspace = true }
 tokio = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }

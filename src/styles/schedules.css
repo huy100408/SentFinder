@@ -1,0 +1,19 @@
+.sf-schedules { display: grid; gap: 1rem; color: var(--ink); }
+.sf-schedules p { margin: 0; overflow-wrap: anywhere; }
+.sf-schedules-hint { color: var(--muted); font-size: .875rem; }
+.sf-schedules-error, .sf-schedule-danger { color: var(--danger); }
+.sf-schedules-actions, .sf-schedule-targets { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.sf-schedule-card { display: grid; min-width: 0; gap: .55rem; border: 1px solid var(--border); border-radius: 14px; padding: .875rem; background: var(--bg-elev); }
+.sf-schedule-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+.sf-schedule-head h3 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+.sf-schedule-state { border: 1px solid var(--border); border-radius: 999px; padding: .16rem .5rem; font-size: .75rem; color: var(--muted); }
+.sf-schedule-state[data-active="true"] { color: var(--success); }
+.sf-schedule-text { white-space: pre-wrap; }
+.sf-schedule-form { display: grid; gap: .75rem; }
+.sf-schedule-form > label { display: grid; gap: .3rem; font-size: .875rem; }
+.sf-schedule-form :is(input:not([type="checkbox"]), select, textarea) { width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--ink); padding: .45rem .6rem; }
+.sf-schedule-form textarea { resize: vertical; }
+.sf-schedule-form fieldset { min-width: 0; border: 1px solid var(--border); padding: .5rem; border-radius: 8px; }
+.sf-schedule-form legend { color: var(--muted); font-size: .875rem; padding: 0 .25rem; }
+.sf-schedule-form .sf-btn[aria-pressed="true"] { border-color: var(--accent); }
+.sf-schedule-targets input { accent-color: var(--accent); }

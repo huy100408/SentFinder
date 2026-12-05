@@ -5,11 +5,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import * as api from "../lib/api";
+import { handoffTask, steerAgent, STEER_MAX } from "../lib/engine";
 import type { ActivityState, ActivityStep, ActivityStepKind, AgentActivity, ControlAction, Platform } from "../lib/types";
 import {
   elapsedFor, endReasonText, formatElapsed, isActive, normalizeHandle, platformLabel, stalledMinutes, STATE_LABEL, useNow,
 } from "../lib/services";
 import { AgentAvatar, DeviceIcon } from "./AgentAvatar";
+import { RunActions } from "./RunActions";
 
 const asPlatform = (p: string): Platform => (["macos", "windows", "ios", "linux"].includes(p) ? (p as Platform) : "unknown");
 
@@ -104,7 +106,33 @@ export function RunControls({ activity: a, workspaceId, notify }: {
   activity: AgentActivity; workspaceId: string; notify?: (text: string, kind?: "ok" | "error") => void;
 }) {
   const [busy, setBusy] = useState<ControlAction | null>(null);
+  const [extra, setExtra] = useState<"steer" | "handoff" | null>(null);
+  const [text, setText] = useState("");
+  const [to, setTo] = useState("");
+  const [sending, setSending] = useState(false);
   const handle = normalizeHandle(a.agent);
+  async function sendNote() {
+    setSending(true);
+    try {
+      if (extra === "steer") {
+        await steerAgent(workspaceId, handle, text.trim());
+        notify?.(`Steering note sent to @${handle}.`);
+      } else if (extra === "handoff") {
+        await handoffTask(workspaceId, handle, normalizeHandle(to), text.trim());
+        notify?.(`Handoff requested for @${handle}; the source device checks trust before applying it.`);
+      }
+      setExtra(null);
+      setText("");
+      setTo("");
+    } catch (e) {
+      notify?.(String(e instanceof Error ? e.message : e).slice(0, 160), "error");
+    } finally { setSending(false); }
+  }
+  function show(mode: "steer" | "handoff") {
+    setExtra(extra === mode ? null : mode);
+    setText("");
+    setTo("");
+  }
   async function send(action: ControlAction) {
     setBusy(action);
     try {
@@ -124,6 +152,19 @@ export function RunControls({ activity: a, workspaceId, notify }: {
       {a.paused
         ? <button type="button" className="sv-btn sv-btn-sm sv-btn-primary" disabled={busy !== null} title={`Let @${handle} pick up its queue again. ${REMOTE_NOTE}`} onClick={() => void send("resume")}><Play size={12} aria-hidden /> Resume</button>
         : <button type="button" className="sv-btn sv-btn-sm" disabled={busy !== null} title={`Hold new work for @${handle} (also stops a run in progress). ${REMOTE_NOTE}`} onClick={() => void send("pause")}><Pause size={12} aria-hidden /> Pause</button>}
+      <button type="button" className="sf-btn" aria-expanded={extra === "steer"} disabled={sending} onClick={() => show("steer")}>Steer</button>
+      {isActive(a) && <button type="button" className="sf-btn" aria-expanded={extra === "handoff"} disabled={sending} onClick={() => show("handoff")}>Hand off</button>}
+      {extra && (extra === "steer" || isActive(a)) && (
+        <form aria-label={extra === "steer" ? "Send steering note" : "Request handoff"} onSubmit={(e) => { e.preventDefault(); void sendNote(); }}>
+          {extra === "handoff" && <label>Trusted destination agent <input value={to} onChange={(e) => setTo(e.target.value)} required /></label>}
+          <label>{extra === "steer" ? "Steering note" : "Handoff note (optional)"}
+            <textarea value={text} maxLength={extra === "steer" ? STEER_MAX : 300} onChange={(e) => setText(e.target.value)} required={extra === "steer"} />
+          </label>
+          <button type="submit" className="sf-btn sf-primary" disabled={sending || (extra === "steer" ? !text.trim() : !normalizeHandle(to) || normalizeHandle(to) === handle)}>
+            {extra === "steer" ? "Send note" : "Request handoff"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }
@@ -208,6 +249,7 @@ export function ActivityCard({ activity: a, now, onOpenEvent, workspaceId, notif
       )}
       {steps.length > 0 && <StepList steps={steps} label={`@${normalizeHandle(a.agent)} steps`} />}
       {workspaceId && <RunControls activity={a} workspaceId={workspaceId} notify={notify} />}
+      {workspaceId && !live && a.started_ms > 0 && a.finished_ms != null && <RunActions key={a.started_ms} workspaceId={workspaceId} agent={a.agent} startedMs={a.started_ms} />}
       {tailToggle && (
         <button type="button" className="ac-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Terminal size={13} aria-hidden /> {open ? "Hide output" : "Show output"} <ChevronDown size={13} aria-hidden className="ac-chev" />

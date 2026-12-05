@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, GitBranch, ListChecks, Moon, Radio, Settings2, Sun } from "lucide-react";
+import { Activity, CalendarClock, ChartColumn, GitBranch, ListChecks, Moon, Radio, Settings2, Sun } from "lucide-react";
 import * as api from "../lib/api";
 import { THEME_LABEL, toggleTheme, type ThemeName } from "../lib/theme";
 import type { WorkspaceFile, WorkspaceState } from "../lib/types";
 import { LilFinderMascot } from "./LilFinderMascot";
 
-export type Panel = "rules" | "pipelines" | "finder" | "live" | "activity" | "settings" | null;
+export type Panel = "rules" | "pipelines" | "schedules" | "finder" | "live" | "activity" | "settings" | "statistics" | null;
 
 /** Shared across all panel pills so the active highlight glides between them. */
 function PanelPill({ active, label, icon, onClick, keys, title, className = "", badge }: {
@@ -36,6 +36,7 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
       <nav className="sf-header-tools" aria-label="Workspace tools">
         <PanelPill active={panel === "rules"} label="Rules" icon={<ListChecks size={15} />} onClick={() => onPanel("rules")} />
         <PanelPill active={panel === "pipelines"} label="Pipelines" icon={<GitBranch size={15} />} onClick={() => onPanel("pipelines")} />
+        <PanelPill active={panel === "schedules"} label="Schedules" icon={<CalendarClock size={15} />} onClick={() => onPanel("schedules")} />
         <label className="sf-pill sf-gate" data-on={gate} data-busy={saving} title="Ask for approval before agents run risky actions">
           <span className="sf-pill-label">Safety Gate</span>
           <input type="checkbox" className="sf-switch-input" checked={gate} disabled={saving} aria-label="Safety Gate" onChange={async () => {
@@ -45,6 +46,7 @@ export function Header({ state, theme, setTheme, panel, onPanel, onSecurity, onE
           }} />
         </label>
         <PanelPill active={panel === "activity"} label="Activity" icon={<Activity size={15} />} onClick={() => onPanel("activity")} title="Agent activity" badge={activeAgents} className={activeAgents ? "ac-pill-live" : ""} />
+        <PanelPill active={panel === "statistics"} label="Statistics" icon={<ChartColumn size={15} />} onClick={() => onPanel("statistics")} />
         <PanelPill active={panel === "live"} label="Live" icon={<Radio size={15} />} onClick={() => onPanel("live")} title="Live screens" />
         <PanelPill active={panel === "finder"} label="Lil Finder" className="sf-pill-finder" keys="Control+K Meta+K" title="Lil Finder (Ctrl/⌘ K)" onClick={() => onPanel("finder")}
           icon={<LilFinderMascot size={22} float={false} mood={thinking ? "working" : "idle"} />} />

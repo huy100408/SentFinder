@@ -7,6 +7,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const MAX_CHUNK_RAW: usize = 64 * 1024;
 pub const MAX_FRAME: usize = 256 * 1024;
+pub const CAP_STREAMING_FILES: u64 = 1 << 0;
+pub const CAP_ATTACHMENT_ROUTE: u64 = 1 << 1;
+pub const LOCAL_CAPABILITIES: u64 = CAP_STREAMING_FILES | CAP_ATTACHMENT_ROUTE;
+
+fn no_capabilities(bits: &u64) -> bool {
+    *bits == 0
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -15,6 +22,8 @@ pub enum Frame {
         workspace_id: String,
         device: Device,
         nonce: String,
+        #[serde(default, skip_serializing_if = "no_capabilities")]
+        capabilities: u64,
     },
     Challenge {
         nonce: String,
@@ -24,6 +33,8 @@ pub enum Frame {
     },
     Welcome {
         workspace: WorkspaceFile,
+        #[serde(default, skip_serializing_if = "no_capabilities")]
+        capabilities: u64,
     },
     Denied {
         reason: String,
@@ -56,6 +67,15 @@ pub enum Frame {
     },
     Pong {
         ts: i64,
+    },
+    // These two variants require CAP_ATTACHMENT_ROUTE on the authenticated link.
+    AttachmentRoute {
+        request: uuid::Uuid,
+        target: String,
+    },
+    AttachmentRouteResult {
+        request: uuid::Uuid,
+        streaming: Option<bool>,
     },
     Bye,
     Error {
@@ -97,24 +117,6 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Frame> {
     decode_payload(&json)
 }
 
-pub fn chunk_frames(rel_path: &str, data: &[u8]) -> Vec<Frame> {
-    let mut frames = Vec::new();
-    let mut offset = 0u64;
-    for piece in data.chunks(MAX_CHUNK_RAW) {
-        frames.push(Frame::Chunk {
-            rel_path: rel_path.to_string(),
-            offset,
-            data_b64: base64::engine::general_purpose::STANDARD.encode(piece),
-        });
-        offset += piece.len() as u64;
-    }
-    frames.push(Frame::ChunkEnd {
-        rel_path: rel_path.to_string(),
-        sha256: sha256_hex(data),
-    });
-    frames
-}
-
 pub fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
@@ -123,63 +125,37 @@ pub fn decode_b64(s: &str) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(s)?)
 }
 
-#[derive(Default)]
-pub struct IncomingFile {
-    pub rel_path: String,
-    pub buf: Vec<u8>,
-}
-
-impl IncomingFile {
-    pub fn apply_chunk(&mut self, rel_path: &str, offset: u64, data: &[u8]) -> Result<()> {
-        if self.rel_path.is_empty() {
-            self.rel_path = rel_path.to_string();
-        } else if self.rel_path != rel_path {
-            bail!("chunk path mismatch");
-        }
-        let start = offset as usize;
-        let end = start + data.len();
-        if self.buf.len() < end {
-            self.buf.resize(end, 0);
-        }
-        self.buf[start..end].copy_from_slice(data);
-        Ok(())
-    }
-
-    pub fn finish(self, expected_sha: &str) -> Result<(String, Vec<u8>)> {
-        let got = sha256_hex(&self.buf);
-        if got != expected_sha {
-            bail!("chunk sha mismatch: expected {expected_sha} got {got}");
-        }
-        Ok((self.rel_path, self.buf))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_hello_and_chunk() {
+    fn legacy_handshake_round_trips_and_preserves_offered_capabilities() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let device = Device {
+            id: "dev".into(), name: "dev".into(), platform: sentfinder_core::Platform::Unknown,
+            connection: sentfinder_core::ConnectionMode::Local, ping_ms: None,
+            last_seen_timestamp: 0, is_host: true,
+        };
+        let workspace = sentfinder_core::Store::init(dir.path(), "fixture", device.clone())?.workspace()?;
+        for old in [
+            serde_json::json!({"t": "hello", "workspace_id": workspace.id, "device": device, "nonce": "fixture"}),
+            serde_json::json!({"t": "welcome", "workspace": workspace}),
+        ] {
+            assert!(serde_json::to_value(decode_payload(&serde_json::to_vec(&old)?)?)?.get("capabilities").is_none());
+            let mut offered = old;
+            offered["capabilities"] = 1.into();
+            assert_eq!(serde_json::to_value(decode_payload(&serde_json::to_vec(&offered)?)?)?["capabilities"], 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn length_prefixed_frame_roundtrip() {
         let f = Frame::Ping { ts: 42 };
         let enc = encode_frame(&f).unwrap();
         assert_eq!(&enc[..4], &(serde_json::to_vec(&f).unwrap().len() as u32).to_be_bytes());
         let decoded = decode_payload(&enc[4..]).unwrap();
         assert_eq!(decoded, f);
-    }
-
-    #[test]
-    fn chunk_sha_mismatch_rejected() {
-        let mut inc = IncomingFile::default();
-        inc.apply_chunk("a.txt", 0, b"hello").unwrap();
-        let err = inc.finish("deadbeef").unwrap_err();
-        assert!(err.to_string().contains("sha mismatch"));
-    }
-
-    #[test]
-    fn chunk_frames_cover_bytes() {
-        let data = vec![7u8; MAX_CHUNK_RAW + 10];
-        let frames = chunk_frames("x.bin", &data);
-        assert!(matches!(frames.last(), Some(Frame::ChunkEnd { .. })));
-        assert_eq!(frames.len(), 3);
     }
 }

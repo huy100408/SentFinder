@@ -180,7 +180,13 @@ fn pid_alive_impl(pid: u32) -> bool {
     }
 }
 
-#[cfg(unix)]
+// The iOS application's workspace folders are private to its own process.
+#[cfg(target_os = "ios")]
+fn pid_alive_impl(pid: u32) -> bool {
+    pid == std::process::id()
+}
+
+#[cfg(all(unix, not(target_os = "ios")))]
 fn pid_alive_impl(pid: u32) -> bool {
     unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
@@ -194,7 +200,7 @@ fn pid_alive_impl(pid: u32) -> bool {
 
 /// An exited process whose parent has not reaped it yet still answers `kill(pid, 0)`; it is gone
 /// for every practical purpose. Linux: `/proc/<pid>/stat` state `Z`; elsewhere `ps -o stat=`.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "ios")))]
 fn is_zombie(pid: u32) -> bool {
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         // "pid (comm) S ..." — comm may contain spaces/parens, so take the field after the last ')'.
@@ -230,7 +236,7 @@ pub fn terminate_pid(pid: u32) -> Result<()> {
         }
         Ok(())
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "ios")))]
     {
         unsafe extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
@@ -243,7 +249,7 @@ pub fn terminate_pid(pid: u32) -> Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(any(target_os = "ios", not(any(unix, windows))))]
     {
         bail!("terminating processes is not supported on this platform")
     }
@@ -253,7 +259,7 @@ pub fn terminate_pid(pid: u32) -> Result<()> {
 pub fn wait_dead(pid: u32, timeout: Duration) -> bool {
     let start = Instant::now();
     while pid_alive(pid) {
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "ios")))]
         if is_zombie(pid) {
             return true;
         }

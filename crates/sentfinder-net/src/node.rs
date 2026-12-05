@@ -3,12 +3,12 @@
 //! Topology: star. The host accepts connections on ALPN `sentfinder/1`; clients dial the host
 //! using a [`JoinTicket`] and the host relays everything it receives to the other clients.
 //!
-//! Every peer gets a dedicated writer task fed by an unbounded channel, so no code path ever
-//! holds a stream lock while waiting on another peer (no cross-peer deadlocks).
+//! Every peer has a single stream writer with separate lanes for frames, priority files and bulk.
 
 use crate::auth::{compute_auth_hmac, random_nonce, verify_auth_hmac};
 use crate::conn_mode::classify_addr;
-use crate::frame::{Frame, IncomingFile, chunk_frames, decode_b64, read_frame, sha256_hex, write_frame};
+use crate::frame::{CAP_ATTACHMENT_ROUTE, CAP_STREAMING_FILES, Frame, LOCAL_CAPABILITIES, read_frame, sha256_hex, write_frame};
+use crate::transfer::{self, Incoming, OutgoingFile};
 use crate::watcher::spawn_watcher;
 use anyhow::{Context, Result, bail};
 use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
@@ -21,11 +21,12 @@ use sentfinder_core::{
     ApprovalRequest, ApprovalStatus, ConnectionMode, Device, FeedEvent, FeedKind, JoinTicket,
     ManifestEntry, Platform, Store, merge_workspace,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::io::AsyncWrite;
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tracing::{debug, info, warn};
 
@@ -65,7 +66,48 @@ pub enum NodeEvent {
 
 struct PeerLink {
     device: Device,
-    tx: mpsc::UnboundedSender<Frame>,
+    conn: Connection,
+    capabilities: u64,
+    tx: PeerTx,
+}
+
+enum Frames {
+    Frame(Box<Frame>),
+    CatchUp(VecDeque<FeedEvent>),
+}
+
+impl From<Frame> for Frames {
+    fn from(frame: Frame) -> Self { Self::Frame(Box::new(frame)) }
+}
+
+struct PeerTx {
+    frames: mpsc::Sender<Frames>,
+    priority: mpsc::Sender<VecDeque<String>>,
+    bulk: mpsc::Sender<VecDeque<String>>,
+}
+
+impl PeerLink {
+    fn enqueue<T>(&self, lane: &mpsc::Sender<T>, item: T) {
+        if matches!(lane.try_send(item), Err(mpsc::error::TrySendError::Full(_))) {
+            // Do not block other peers (or both reads of a bidirectional stream).
+            // Reconnecting exchanges manifests to recover unsent persistent work.
+            self.conn.close(0u32.into(), b"sync backlog exceeded");
+        }
+    }
+
+    fn frame(&self, frame: Frame) { self.enqueue(&self.tx.frames, frame.into()); }
+
+    fn file(&self, rel: String) {
+        let lane = if transfer::priority_file(&rel) { &self.tx.priority } else { &self.tx.bulk };
+        self.enqueue(lane, VecDeque::from([rel]));
+    }
+
+    fn wanted_files(&self, paths: impl Iterator<Item = String>) {
+        // One bounded job per lane for each wire-sized Want, not one queue entry per path.
+        let (urgent, bulk): (VecDeque<_>, VecDeque<_>) = paths.partition(|p| transfer::priority_file(p));
+        if !urgent.is_empty() { self.enqueue(&self.tx.priority, urgent); }
+        if !bulk.is_empty() { self.enqueue(&self.tx.bulk, bulk); }
+    }
 }
 
 struct Inner {
@@ -74,6 +116,7 @@ struct Inner {
     router: Mutex<Option<Router>>,
     is_host: bool,
     events: broadcast::Sender<NodeEvent>,
+    route_results: broadcast::Sender<(uuid::Uuid, Option<bool>)>,
     peers: Mutex<HashMap<String, PeerLink>>,
     /// rel_path -> sha256 last sent or received (SHA-256 dedup, prevents echo loops).
     /// Feed events are tracked as `feed:<id>`.
@@ -121,6 +164,7 @@ struct ClientSession {
     send: SendStream,
     recv: RecvStream,
     workspace: sentfinder_core::WorkspaceFile,
+    capabilities: u64,
 }
 
 impl Node {
@@ -210,6 +254,7 @@ impl Node {
                 router: Mutex::new(None),
                 is_host,
                 events,
+                route_results: broadcast::channel(32).0,
                 peers: Mutex::new(HashMap::new()),
                 known: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
@@ -294,6 +339,52 @@ impl Node {
     /// Currently connected peers as seen from this device (live connection mode + ping).
     pub async fn peers(&self) -> Vec<Device> {
         self.inner.peers.lock().await.values().map(|p| p.device.clone()).collect()
+    }
+
+    /// Check current authenticated hops before publishing a large addressed drop.
+    /// This is a snapshot, not a delivery receipt; the writer rechecks each hop.
+    /// Legacy-sized files retain their existing offline/catch-up behavior.
+    pub async fn preflight_attachment_route(&self, target: &str, size: u64) -> Result<()> {
+        if size > sentfinder_core::drop::MAX_BYTES {
+            bail!("attachment exceeds the 4 GiB limit");
+        }
+        let legacy_limit = transfer::LEGACY_FILE_MAX_BYTES;
+        if size <= legacy_limit || target == self.endpoint_id() {
+            return Ok(());
+        }
+        if !crate::handoff::valid_device_id(target) {
+            bail!("cannot verify the large attachment route: invalid target device");
+        }
+        let request = uuid::Uuid::now_v7();
+        let mut results = self.inner.route_results.subscribe();
+        {
+            let peers = self.inner.peers.lock().await;
+            let peer = if self.inner.is_host { peers.get(target) } else { peers.values().next() };
+            let Some(peer) = peer.filter(|p| p.conn.close_reason().is_none()) else {
+                bail!("cannot send this large attachment: target or workspace host is offline");
+            };
+            if peer.capabilities & CAP_STREAMING_FILES == 0 {
+                bail!("a legacy peer on this route limits attachments to {legacy_limit} bytes (16 MiB)");
+            }
+            if self.inner.is_host || peer.conn.remote_id().to_string() == target {
+                return Ok(());
+            }
+            if peer.capabilities & CAP_ATTACHMENT_ROUTE == 0 {
+                bail!("cannot verify the large attachment route through this workspace host");
+            }
+            peer.frame(Frame::AttachmentRoute { request, target: target.into() });
+        }
+        let streaming = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let (id, streaming) = results.recv().await?;
+                if id == request { return Ok::<_, broadcast::error::RecvError>(streaming); }
+            }
+        }).await.context("timed out checking the large attachment route")??;
+        match streaming {
+            Some(true) => Ok(()),
+            Some(false) => bail!("a legacy target limits attachments to {legacy_limit} bytes (16 MiB)"),
+            None => bail!("cannot send this large attachment: target is offline"),
+        }
     }
 
     /// Push the given `.sentfinder`-relative paths to all peers now (the watcher also does this).
@@ -411,7 +502,7 @@ impl Node {
     }
 
     async fn attach_client_session(&self, session: ClientSession, ticket: &JoinTicket) -> Result<()> {
-        let ClientSession { conn, send, recv, workspace } = session;
+        let ClientSession { conn, send, recv, workspace, capabilities } = session;
         let local = self.inner.store.workspace()?;
         let merged = merge_workspace(local, workspace, true);
         let ws = self.inner.store.update_workspace(|w| *w = merged)?;
@@ -429,7 +520,7 @@ impl Node {
                 is_host: true,
             });
         device.connection = self.mode_for(&conn).await;
-        self.add_peer(ticket.endpoint_id.clone(), device, conn, send, recv).await
+        self.add_peer(ticket.endpoint_id.clone(), device, conn, send, recv, capabilities).await
     }
 
     /// Register a peer: spawn its writer + reader tasks and send our manifest.
@@ -440,20 +531,25 @@ impl Node {
         conn: Connection,
         send: SendStream,
         recv: RecvStream,
+        capabilities: u64,
     ) -> Result<()> {
-        let (tx, rx) = mpsc::unbounded_channel::<Frame>();
-        spawn_writer(send, rx);
-        self.inner
+        let entries = self.inner.store.manifest()?.into_iter()
+            .filter(|entry| entry.size <= transfer::send_limit(&entry.rel_path, capabilities))
+            .collect();
+        let manifest = Frame::Manifest { entries, feed_ids: self.inner.store.feed_ids()? };
+        let (tx, rx) = writer_channels();
+        let peer = PeerLink { device, conn: conn.clone(), tx, capabilities };
+        peer.frame(manifest);
+        spawn_writer(send, rx, self.inner.store.clone(), &peer);
+        let replaced = self.inner
             .peers
             .lock()
             .await
-            .insert(peer_id.clone(), PeerLink { device, tx: tx.clone() });
+            .insert(peer_id.clone(), peer);
+        if let Some(old) = replaced {
+            old.conn.close(0u32.into(), b"replaced sync session");
+        }
         self.emit_peers().await;
-        let manifest = Frame::Manifest {
-            entries: self.inner.store.manifest()?,
-            feed_ids: self.inner.store.feed_ids()?,
-        };
-        let _ = tx.send(manifest);
         let n = self.clone();
         tokio::spawn(async move {
             n.read_loop(peer_id, recv, conn).await;
@@ -462,7 +558,9 @@ impl Node {
     }
 
     async fn read_loop(&self, peer_id: String, mut recv: RecvStream, conn: Connection) {
-        let mut incoming: HashMap<String, IncomingFile> = HashMap::new();
+        let mut incoming = Incoming::default();
+        let mut got_manifest = false;
+
         loop {
             let frame = tokio::select! {
                 _ = self.inner.shutdown.notified() => break,
@@ -471,6 +569,10 @@ impl Node {
             match frame {
                 Ok(Frame::Bye) => break,
                 Ok(frame) => {
+                    if matches!(&frame, Frame::Manifest { .. }) && std::mem::replace(&mut got_manifest, true) {
+                        continue;
+                    }
+                    incoming.prune();
                     if let Err(e) = self.handle_frame(frame, &peer_id, &conn, &mut incoming).await {
                         warn!("frame from {peer_id}: {e:#}");
                     }
@@ -481,23 +583,33 @@ impl Node {
                 }
             }
         }
-        self.inner.peers.lock().await.remove(&peer_id);
+        let mut peers = self.inner.peers.lock().await;
+        if peers.get(&peer_id).is_some_and(|p| p.conn.stable_id() == conn.stable_id()) {
+            peers.remove(&peer_id);
+        }
+        drop(peers);
         self.emit_peers().await;
     }
 
     async fn send_to(&self, peer_id: &str, frame: Frame) {
         if let Some(p) = self.inner.peers.lock().await.get(peer_id) {
-            let _ = p.tx.send(frame);
+            p.frame(frame);
         }
     }
 
     async fn broadcast(&self, frame: Frame, except: Option<&str>) {
+        for (id, p) in self.inner.peers.lock().await.iter() {
+            if Some(id.as_str()) != except { p.frame(frame.clone()); }
+        }
+    }
+
+    async fn broadcast_file(&self, rel: String, except: Option<&str>) {
         let peers = self.inner.peers.lock().await;
         for (id, p) in peers.iter() {
             if Some(id.as_str()) == except {
                 continue;
             }
-            let _ = p.tx.send(frame.clone());
+            p.file(rel.clone());
         }
     }
 
@@ -513,11 +625,26 @@ impl Node {
             if !self.inner.store.is_synced_path(&rel) {
                 continue;
             }
-            let data = match self.inner.store.read_rel(&rel) {
-                Ok(d) => d,
-                Err(_) => continue, // deleted, or a directory event
-            };
-            let sha = sha256_hex(&data);
+            if rel == "workspace.json" {
+                let data = self.inner.store.read_rel(&rel)?;
+                let sha = sha256_hex(&data);
+                {
+                    let mut known = self.inner.known.lock().await;
+                    if known.get(&rel) == Some(&sha) { continue; }
+                    known.insert(rel, sha);
+                }
+                let ws = serde_json::from_slice(&data)?;
+                self.broadcast(Frame::WorkspaceUpdate { workspace: ws }, None).await;
+                continue;
+            }
+            let Ok(path) = self.inner.store.sync_file_path(&rel, false) else { continue };
+            let approval = rel.starts_with("approvals/") && rel.ends_with(".json");
+            let probe = tokio::task::spawn_blocking(move || {
+                let (sha, size) = sentfinder_core::drop::cached_sha256_file(&path)?;
+                let bytes = if approval && size <= 256 * 1024 { std::fs::read(path).ok() } else { None };
+                std::io::Result::Ok((sha, bytes))
+            }).await?;
+            let Ok((sha, approval_bytes)) = probe else { continue };
             {
                 let mut known = self.inner.known.lock().await;
                 if known.get(&rel) == Some(&sha) {
@@ -525,16 +652,9 @@ impl Node {
                 }
                 known.insert(rel.clone(), sha);
             }
-            if rel == "workspace.json" {
-                let ws: sentfinder_core::WorkspaceFile = serde_json::from_slice(&data)?;
-                self.broadcast(Frame::WorkspaceUpdate { workspace: ws }, None).await;
-                continue;
-            }
-            for f in chunk_frames(&rel, &data) {
-                self.broadcast(f, None).await;
-            }
-            if rel.starts_with("approvals/") && rel.ends_with(".json") {
-                self.maybe_emit_approval(&data);
+            self.broadcast_file(rel, None).await;
+            if let Some(bytes) = approval_bytes {
+                self.maybe_emit_approval(&bytes);
             }
         }
         Ok(())
@@ -572,7 +692,7 @@ impl Node {
     async fn handle_incoming(&self, conn: Connection) -> Result<()> {
         let (mut send, mut recv) = conn.accept_bi().await.context("accept bi")?;
         let hello = read_frame(&mut recv).await?;
-        let Frame::Hello { workspace_id, device, .. } = hello else {
+        let Frame::Hello { workspace_id, device, capabilities, .. } = hello else {
             bail!("expected hello");
         };
         let ws = self.inner.store.workspace()?;
@@ -619,7 +739,8 @@ impl Node {
         let first_time = !ws.devices.iter().any(|d| d.id == remote_id);
         self.inner.store.upsert_device(device.clone())?;
         let ws = self.inner.store.workspace()?;
-        write_frame(&mut send, &Frame::Welcome { workspace: ws }).await?;
+        let capabilities = capabilities & LOCAL_CAPABILITIES;
+        write_frame(&mut send, &Frame::Welcome { workspace: ws, capabilities }).await?;
         if first_time {
             let _ = self.inner.store.append_event(system_event(
                 FeedKind::DeviceJoined,
@@ -627,7 +748,7 @@ impl Node {
                 format!("{} joined the workspace", device.name),
             ));
         }
-        self.add_peer(remote_id, device, conn, send, recv).await
+        self.add_peer(remote_id, device, conn, send, recv, capabilities).await
     }
 
     async fn handle_frame(
@@ -635,7 +756,7 @@ impl Node {
         frame: Frame,
         from: &str,
         conn: &Connection,
-        incoming: &mut HashMap<String, IncomingFile>,
+        incoming: &mut Incoming,
     ) -> Result<()> {
         match frame {
             Frame::Manifest { entries, feed_ids } => {
@@ -645,39 +766,25 @@ impl Node {
                     self.send_to(from, Frame::Want { rel_paths: want }).await;
                 }
                 let theirs: HashSet<String> = feed_ids.into_iter().collect();
-                for ev in self.inner.store.read_feed(None, None)? {
-                    if !theirs.contains(&ev.id) {
-                        self.send_to(from, Frame::FeedAppend { event: ev }).await;
-                    }
+                let missing: VecDeque<_> = self.inner.store.read_feed(None, None)?.into_iter()
+                    .filter(|ev| !theirs.contains(&ev.id)).collect();
+                if !missing.is_empty() && let Some(peer) = self.inner.peers.lock().await.get(from) {
+                    peer.enqueue(&peer.tx.frames, Frames::CatchUp(missing));
                 }
             }
             Frame::Want { rel_paths } => {
-                for rel in rel_paths {
-                    if !self.inner.store.is_synced_path(&rel) || rel == "workspace.json" {
-                        continue;
-                    }
-                    if let Ok(data) = self.inner.store.read_rel(&rel) {
-                        self.inner.known.lock().await.insert(rel.clone(), sha256_hex(&data));
-                        for f in chunk_frames(&rel, &data) {
-                            self.send_to(from, f).await;
-                        }
-                    }
-                }
+                let peers = self.inner.peers.lock().await;
+                let Some(peer) = peers.get(from) else { return Ok(()) };
+                peer.wanted_files(rel_paths.into_iter().filter(|rel| {
+                    rel != "workspace.json" && self.inner.store.is_synced_path(rel)
+                }));
             }
             Frame::Chunk { rel_path, offset, data_b64 } => {
-                let data = decode_b64(&data_b64)?;
-                incoming
-                    .entry(rel_path.clone())
-                    .or_default()
-                    .apply_chunk(&rel_path, offset, &data)?;
+                incoming.chunk(&self.inner.store, rel_path, offset, &data_b64).await?;
             }
             Frame::ChunkEnd { rel_path, sha256 } => {
-                let inc = incoming.remove(&rel_path).unwrap_or_else(|| IncomingFile {
-                    rel_path: rel_path.clone(),
-                    buf: Vec::new(),
-                });
-                match inc.finish(&sha256) {
-                    Ok((path, bytes)) => self.accept_file(path, bytes, sha256, from).await?,
+                match incoming.finish(&self.inner.store, &rel_path, &sha256).await {
+                    Ok(tmp) => self.accept_file(rel_path, tmp, sha256, from).await?,
                     Err(e) => {
                         warn!("{e:#}");
                         self.send_to(from, Frame::Error { message: e.to_string() }).await;
@@ -744,8 +851,27 @@ impl Node {
                     self.emit_peers().await;
                 }
             }
+            Frame::AttachmentRoute { request, target } if self.inner.is_host => {
+                let peers = self.inner.peers.lock().await;
+                if let Some(peer) = peers.get(from).filter(|p| p.conn.stable_id() == conn.stable_id()
+                    && p.capabilities & CAP_ATTACHMENT_ROUTE != 0)
+                {
+                    let streaming = peers.get(&target).filter(|p| p.conn.close_reason().is_none())
+                        .map(|p| p.capabilities & CAP_STREAMING_FILES != 0);
+                    peer.frame(Frame::AttachmentRouteResult { request, streaming });
+                }
+            }
+            Frame::AttachmentRouteResult { request, streaming } if !self.inner.is_host => {
+                if self.inner.peers.lock().await.get(from).is_some_and(|p| p.conn.stable_id() == conn.stable_id()
+                    && p.capabilities & CAP_ATTACHMENT_ROUTE != 0)
+                {
+                    let _ = self.inner.route_results.send((request, streaming));
+                }
+            }
             Frame::Error { message } => warn!("peer {from} reported: {message}"),
             Frame::Bye
+            | Frame::AttachmentRoute { .. }
+            | Frame::AttachmentRouteResult { .. }
             | Frame::Hello { .. }
             | Frame::Challenge { .. }
             | Frame::Auth { .. }
@@ -755,21 +881,23 @@ impl Node {
         Ok(())
     }
 
-    async fn accept_file(&self, path: String, bytes: Vec<u8>, sha: String, from: &str) -> Result<()> {
-        if !self.inner.store.is_synced_path(&path) || path == "workspace.json" {
-            bail!("refusing to write {path}");
-        }
+    async fn accept_file(&self, path: String, tmp: tempfile::TempPath, sha: String, from: &str) -> Result<()> {
+        let dest = self.inner.store.sync_file_path(&path, false)?;
         // Record before writing so the watcher event for this write is recognised as an echo.
         self.inner.known.lock().await.insert(path.clone(), sha);
-        self.inner.store.write_rel(&path, &bytes)?;
+        if let Err(e) = tmp.persist(&dest) {
+            self.inner.known.lock().await.remove(&path);
+            return Err(e.into());
+        }
         let _ = self.inner.events.send(NodeEvent::FileSynced(path.clone()));
-        if path.starts_with("approvals/") && path.ends_with(".json") {
+        if path.starts_with("approvals/") && path.ends_with(".json")
+            && tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() <= 256 * 1024)
+            && let Ok(bytes) = tokio::fs::read(&dest).await
+        {
             self.maybe_emit_approval(&bytes);
         }
         if self.inner.is_host {
-            for f in chunk_frames(&path, &bytes) {
-                self.broadcast(f, Some(from)).await;
-            }
+            self.broadcast_file(path, Some(from)).await;
         }
         Ok(())
     }
@@ -816,17 +944,109 @@ impl Node {
     }
 }
 
-fn spawn_writer(mut send: SendStream, mut rx: mpsc::UnboundedReceiver<Frame>) {
-    tokio::spawn(async move {
-        while let Some(frame) = rx.recv().await {
-            let bye = matches!(frame, Frame::Bye);
-            if let Err(e) = write_frame(&mut send, &frame).await {
-                debug!("peer writer stopped: {e:#}");
-                break;
+#[derive(Default)]
+struct FileLane {
+    paths: VecDeque<String>,
+    active: Option<OutgoingFile>,
+}
+
+impl FileLane {
+    async fn step<W: AsyncWrite + Unpin>(
+        &mut self, send: &mut W, store: &Store, capabilities: u64,
+        rx: &mut mpsc::Receiver<VecDeque<String>>,
+    ) -> Result<bool> {
+        if self.active.is_none() {
+            if self.paths.is_empty() {
+                self.paths = rx.try_recv().unwrap_or_default();
             }
-            if bye {
-                let _ = send.finish();
-                break;
+            let Some(path) = self.paths.pop_front() else { return Ok(false) };
+            match OutgoingFile::open(store, path, capabilities).await {
+                Ok(file) => self.active = Some(file),
+                Err(e) => {
+                    debug!("file not sent: {e:#}");
+                    return Ok(true);
+                }
+            }
+        }
+        let file = self.active.as_mut().expect("opened");
+        let frame = match file.next_frame().await {
+            Ok(frame) => frame,
+            Err(e) if !file.started() => {
+                debug!("file not sent: {e:#}");
+                self.active = None;
+                return Ok(true);
+            }
+            // Neither protocol version has an abort frame. Closing the stream
+            // drops the receiver's partial before we can retry the same path.
+            Err(e) => return Err(e),
+        };
+        let done = matches!(frame, Frame::ChunkEnd { .. });
+        write_frame(send, &frame).await?;
+        if done { self.active = None; }
+        Ok(true)
+    }
+}
+
+struct WriterRx {
+    frames: mpsc::Receiver<Frames>,
+    priority: mpsc::Receiver<VecDeque<String>>,
+    bulk: mpsc::Receiver<VecDeque<String>>,
+}
+
+fn writer_channels() -> (PeerTx, WriterRx) {
+    let (frames, rx_frames) = mpsc::channel(256);
+    let (priority, rx_priority) = mpsc::channel(128);
+    let (bulk, rx_bulk) = mpsc::channel(128);
+    (PeerTx { frames, priority, bulk }, WriterRx { frames: rx_frames, priority: rx_priority, bulk: rx_bulk })
+}
+
+async fn write_outbound<W: AsyncWrite + Unpin>(
+    send: &mut W, mut rx: WriterRx, store: &Store, capabilities: u64,
+) -> Result<()> {
+    let mut priority = FileLane::default();
+    let mut bulk = FileLane::default();
+    let mut ready_frame = None;
+    let mut catch_up = VecDeque::new();
+    loop {
+        let mut worked = false;
+        match ready_frame.take().or_else(|| rx.frames.try_recv().ok()) {
+            Some(Frames::Frame(frame)) => {
+                write_frame(send, &frame).await?;
+                if matches!(*frame, Frame::Bye) { return Ok(()); }
+                worked = true;
+            }
+            Some(Frames::CatchUp(missing)) => catch_up = missing,
+            None => {}
+        }
+        if let Some(event) = catch_up.pop_front() {
+            write_frame(send, &Frame::FeedAppend { event }).await?;
+            worked = true;
+        }
+        // Fixed rounds let priority work overtake queued bulk chunks, without
+        // letting a continuous stream of priority jobs starve the active bulk file.
+        // Each path is always in the same lane and each lane has one active file.
+        worked |= priority.step(send, store, capabilities, &mut rx.priority).await?;
+        worked |= bulk.step(send, store, capabilities, &mut rx.bulk).await?;
+        if !worked {
+            tokio::select! {
+                biased;
+                Some(frame) = rx.frames.recv() => ready_frame = Some(frame),
+                Some(paths) = rx.priority.recv() => priority.paths = paths,
+                Some(paths) = rx.bulk.recv() => bulk.paths = paths,
+                else => return Ok(()),
+            }
+        }
+    }
+}
+
+fn spawn_writer(mut send: SendStream, rx: WriterRx, store: Arc<Store>, peer: &PeerLink) {
+    let (capabilities, conn) = (peer.capabilities, peer.conn.clone());
+    tokio::spawn(async move {
+        match write_outbound(&mut send, rx, &store, capabilities).await {
+            Ok(()) => { let _ = send.finish(); }
+            Err(e) => {
+                debug!("peer writer stopped: {e:#}");
+                conn.close(0u32.into(), b"sync write failed");
             }
         }
     });
@@ -867,6 +1087,7 @@ async fn dial_and_auth(endpoint: &Endpoint, ticket: &JoinTicket, me: &Device) ->
             workspace_id: if ticket.v == 2 { String::new() } else { ticket.workspace_id.clone() },
             device: me.clone(),
             nonce: random_nonce(),
+            capabilities: LOCAL_CAPABILITIES,
         },
     )
     .await?;
@@ -878,11 +1099,11 @@ async fn dial_and_auth(endpoint: &Endpoint, ticket: &JoinTicket, me: &Device) ->
     let hmac = compute_auth_hmac(&ticket.token, &host_nonce, &endpoint.id().to_string())?;
     write_frame(&mut send, &Frame::Auth { hmac }).await?;
     match read_frame(&mut recv).await? {
-        Frame::Welcome { workspace } => {
+        Frame::Welcome { workspace, capabilities } => {
             if !ticket.workspace_id.is_empty() && workspace.id != ticket.workspace_id {
                 bail!("host returned a different workspace");
             }
-            Ok(ClientSession { conn, send, recv, workspace })
+            Ok(ClientSession { conn, send, recv, workspace, capabilities: capabilities & LOCAL_CAPABILITIES })
         }
         Frame::Denied { reason } => bail!("host denied: {reason}"),
         other => bail!("expected welcome, got {other:?}"),
@@ -968,7 +1189,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn load_or_create_secret(root: &Path) -> Result<SecretKey> {
+pub(crate) fn load_or_create_secret(root: &Path) -> Result<SecretKey> {
     let path: PathBuf = root.join(".sentfinder/local/device.key");
     if let Ok(bytes) = std::fs::read(&path) {
         if bytes.len() == 32 {
@@ -1083,6 +1304,208 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn priority_frames_and_files_overtake_active_bulk_without_overlapping_its_path() -> Result<()> {
+        use crate::frame::MAX_CHUNK_RAW;
+
+        let dir = tempfile::tempdir()?;
+        let store = test_workspace(dir.path())?;
+        let (bulk, control, clipboard) = ("attachments/bulk.bin", "control/bot/a.json", "clipboard/device/a.json");
+        let num_chunks = 12;
+        std::fs::write(store.sync_file_path(bulk, true)?, vec![0; MAX_CHUNK_RAW * num_chunks])?;
+        std::fs::write(store.sync_file_path(control, true)?, b"control fixture")?;
+        std::fs::write(store.sync_file_path(clipboard, true)?, b"clipboard fixture")?;
+        // One-frame-at-a-time backpressure; we enqueue urgent work only after
+        // the raw receiver sees the first bulk chunk. No sleeps or timing race.
+        let (mut writer, mut reader) = tokio::io::duplex(1024);
+        let (tx, rx) = writer_channels();
+        tx.bulk.try_send(VecDeque::from([bulk.into(), bulk.into()]))?;
+        let task = tokio::spawn(async move { write_outbound(&mut writer, rx, &store, 0).await });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            assert!(matches!(read_frame(&mut reader).await?, Frame::Chunk { rel_path, offset: 0, .. } if rel_path == bulk));
+            let event = system_event(FeedKind::System, "test", "live feed fixture".into());
+            assert!(tx.frames.try_send(Frame::FeedAppend { event }.into()).is_ok());
+            for ts in 0..40 {
+                assert!(tx.frames.try_send(Frame::Ping { ts }.into()).is_ok());
+            }
+            tx.priority.try_send(VecDeque::from([control.into(), clipboard.into()]))?;
+            drop(tx);
+            let (mut offset, mut ends, mut pings) = (MAX_CHUNK_RAW as u64, 0, 0);
+            let mut urgent_finished = HashSet::new();
+            let mut feed_seen = false;
+            while ends < 2 {
+                match read_frame(&mut reader).await? {
+                    Frame::Ping { .. } => pings += 1,
+                    Frame::FeedAppend { .. } => feed_seen = true,
+                    Frame::Chunk { rel_path, offset: actual, .. } if rel_path == bulk => {
+                        assert_eq!(actual, offset, "bulk path was interleaved with its duplicate");
+                        offset += MAX_CHUNK_RAW as u64;
+                    }
+                    Frame::Chunk { rel_path, offset: 0, .. } if rel_path == control || rel_path == clipboard => {}
+                    Frame::ChunkEnd { rel_path, .. } if rel_path == bulk => {
+                        assert_eq!(offset, (num_chunks * MAX_CHUNK_RAW) as u64);
+                        assert!(pings > 0 && pings < 40, "only one lane made progress");
+                        assert!(feed_seen, "feed held until bulk finished");
+                        assert!(urgent_finished.contains(control) && urgent_finished.contains(clipboard));
+                        ends += 1;
+                        offset = 0;
+                    }
+                    Frame::ChunkEnd { rel_path, .. } => { urgent_finished.insert(rel_path); }
+                    other => bail!("unexpected fixture frame {other:?}"),
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        task.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_hello_capability_caps_host_live_and_explicit_want() -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let dir = tempfile::tempdir()?;
+            let store = test_workspace(dir.path())?;
+            let host = Node::host(store.clone(), test_options("host", RelayChoice::Disabled)).await?;
+            let large = "attachments/large.bin";
+            let small = "attachments/small.bin";
+            let live = "control/bot/sentinel.json";
+            std::fs::File::create(store.sync_file_path(large, true)?)?.set_len(transfer::LEGACY_FILE_MAX_BYTES + 1)?;
+            std::fs::write(store.sync_file_path(small, true)?, b"safe")?;
+            let client = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).bind().await?;
+            let conn = client.connect(host.inner.endpoint.addr(), ALPN).await?;
+            let (mut send, mut recv) = conn.open_bi().await?;
+            write_frame(&mut send, &Frame::Hello {
+                workspace_id: store.workspace()?.id, device: test_device("v0.3 fixture"),
+                nonce: "fixture".into(), capabilities: 0,
+            }).await?;
+            let Frame::Challenge { nonce } = read_frame(&mut recv).await? else { bail!("expected challenge") };
+            let hmac = compute_auth_hmac(&store.workspace()?.auth_token, &nonce, &client.id().to_string())?;
+            write_frame(&mut send, &Frame::Auth { hmac }).await?;
+            assert!(matches!(read_frame(&mut recv).await?, Frame::Welcome { capabilities: 0, .. }));
+            let Frame::Manifest { entries, .. } = read_frame(&mut recv).await? else { bail!("expected manifest") };
+            assert!(entries.iter().any(|e| e.rel_path == small));
+            assert!(entries.iter().all(|e| e.rel_path != large));
+            write_frame(&mut send, &Frame::Want { rel_paths: vec![large.into(), small.into()] }).await?;
+            loop {
+                match read_frame(&mut recv).await? {
+                    Frame::Chunk { rel_path, .. } => assert_eq!(rel_path, small),
+                    Frame::ChunkEnd { rel_path, .. } => { assert_eq!(rel_path, small); break; }
+                    _ => {}
+                }
+            }
+            assert_eq!(host.inner.peers.lock().await[&client.id().to_string()].capabilities, 0);
+            let capable_dir = tempfile::tempdir()?;
+            let (capable, source) = Node::join(&host.ticket().await?, capable_dir.path(), test_options("capable guest", RelayChoice::Disabled)).await?;
+            let oversize = transfer::LEGACY_FILE_MAX_BYTES + 1;
+            assert!(host.preflight_attachment_route(&capable.endpoint_id(), oversize).await.is_ok());
+            assert!(capable.preflight_attachment_route(&host.endpoint_id(), oversize).await.is_ok());
+            assert!(capable.preflight_attachment_route(&client.id().to_string(), oversize).await.unwrap_err().to_string().contains("legacy"));
+            let offline = SecretKey::generate().public().to_string();
+            assert!(capable.preflight_attachment_route(&offline, oversize).await.unwrap_err().to_string().contains("offline"));
+            assert!(capable.preflight_attachment_route(&offline, transfer::LEGACY_FILE_MAX_BYTES).await.is_ok());
+            host.broadcast_file(large.into(), None).await;
+            std::fs::write(store.sync_file_path(live, true)?, b"urgent")?;
+            host.push_paths(vec![live.into()]).await?;
+            loop {
+                match read_frame(&mut recv).await? {
+                    Frame::Chunk { rel_path, .. } => assert_ne!(rel_path, large),
+                    Frame::ChunkEnd { rel_path, .. } if rel_path == live => break,
+                    _ => {}
+                }
+            }
+
+            let receiver_dir = tempfile::tempdir()?;
+            let (receiver, receiver_store) = Node::join(&host.ticket().await?, receiver_dir.path(), test_options("capable target", RelayChoice::Disabled)).await?;
+            assert!(capable.preflight_attachment_route(&receiver.endpoint_id(), oversize).await.is_ok());
+            let mut received = receiver.subscribe();
+            let (relayed, canary) = ("attachments/relayed.bin", "attachments/after-relay.bin");
+            std::fs::File::create(source.sync_file_path(relayed, true)?)?.set_len(oversize)?;
+            capable.push_paths(vec![relayed.into()]).await?;
+            loop {
+                if matches!(received.recv().await?, NodeEvent::FileSynced(path) if path == relayed) {
+                    assert_eq!(std::fs::metadata(receiver_store.sync_file_path(relayed, false)?)?.len(), oversize);
+                    break;
+                }
+            }
+            // Queue this through the same lane only after the host forwarded the
+            // oversized file. It marks the end of the legacy receiver's check.
+            std::fs::write(source.sync_file_path(canary, true)?, b"after relayed file")?;
+            capable.push_paths(vec![canary.into()]).await?;
+            loop {
+                match read_frame(&mut recv).await? {
+                    Frame::Chunk { rel_path, .. } => assert_ne!(rel_path, relayed),
+                    Frame::ChunkEnd { rel_path, .. } if rel_path == canary => break,
+                    _ => {}
+                }
+            }
+            receiver.shutdown().await;
+            client.close().await;
+            capable.shutdown().await;
+            host.shutdown().await;
+            Ok::<_, anyhow::Error>(())
+        }).await?
+    }
+
+    #[tokio::test]
+    async fn missing_welcome_capability_caps_outgoing_upload_to_old_host() -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let dir = tempfile::tempdir()?;
+            let store = test_workspace(dir.path())?;
+            let workspace = store.workspace()?;
+            let host = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()])
+                .relay_mode(RelayMode::Disabled).bind().await?;
+            let addr = host.addr();
+            let ticket = JoinTicket {
+                v: 1,
+                workspace_id: workspace.id.clone(),
+                workspace_name: workspace.name.clone(),
+                endpoint_id: host.id().to_string(),
+                direct_addrs: addr.addrs.iter().filter_map(|a| match a {
+                    TransportAddr::Ip(a) => Some(a.to_string()), _ => None,
+                }).collect(),
+                relay_url: None,
+                token: workspace.auth_token.clone(),
+            };
+            let client = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).bind().await?;
+            let legacy_host = async {
+                let conn = host.accept().await.context("host closed")?.await?;
+                let (mut send, mut recv) = conn.accept_bi().await?;
+                assert!(matches!(read_frame(&mut recv).await?, Frame::Hello { capabilities: LOCAL_CAPABILITIES, .. }));
+                let nonce = random_nonce();
+                write_frame(&mut send, &Frame::Challenge { nonce: nonce.clone() }).await?;
+                let Frame::Auth { hmac } = read_frame(&mut recv).await? else { bail!("expected auth") };
+                verify_auth_hmac(&workspace.auth_token, &nonce, &conn.remote_id().to_string(), &hmac)?;
+                write_frame(&mut send, &Frame::Welcome { workspace, capabilities: 0 }).await?;
+                Ok::<_, anyhow::Error>((conn, send, recv))
+            };
+            let me = test_device("new guest");
+            let (session, (_legacy_conn, _legacy_send, mut legacy_recv)) = tokio::try_join!(
+                dial_and_auth(&client, &ticket, &me), legacy_host,
+            )?;
+            assert_eq!(session.capabilities, 0);
+            let large = "attachments/large.bin";
+            let small = "attachments/small.bin";
+            std::fs::File::create(store.sync_file_path(large, true)?)?.set_len(transfer::LEGACY_FILE_MAX_BYTES + 1)?;
+            std::fs::write(store.sync_file_path(small, true)?, b"safe")?;
+            let node = Node::from_parts(store, client.clone(), false, test_options("new guest", RelayChoice::Disabled));
+            node.attach_client_session(session, &ticket).await?;
+            assert!(matches!(read_frame(&mut legacy_recv).await?, Frame::Manifest { .. }));
+            assert!(node.preflight_attachment_route(&ticket.endpoint_id, transfer::LEGACY_FILE_MAX_BYTES + 1)
+                .await.unwrap_err().to_string().contains("legacy"));
+            node.push_paths(vec![large.into(), small.into()]).await?;
+            loop {
+                match read_frame(&mut legacy_recv).await? {
+                    Frame::Chunk { rel_path, .. } => assert_eq!(rel_path, small),
+                    Frame::ChunkEnd { rel_path, .. } => { assert_eq!(rel_path, small); break; }
+                    _ => {}
+                }
+            }
+            node.shutdown().await;
+            host.close().await;
+            Ok::<_, anyhow::Error>(())
+        }).await?
+    }
+
+    #[tokio::test]
     async fn short_code_authenticates_over_endpoint_lookup() -> Result<()> {
         use iroh::address_lookup::memory::MemoryLookup;
 
@@ -1111,6 +1534,7 @@ mod tests {
         let session = dial_and_auth(&client, &short, &me).await?;
         assert_eq!(session.workspace.id, store.workspace()?.id);
         assert_eq!(session.workspace.name, store.workspace()?.name);
+        assert_eq!(session.capabilities, LOCAL_CAPABILITIES);
         drop(session);
         client.close().await;
         host.shutdown().await;

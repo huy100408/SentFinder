@@ -1,0 +1,28 @@
+/* Scoped to the companion; keep the existing Sky Cloud / Midnight Finder tokens. */
+.sf-phone { height: 100vh; height: 100dvh; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: .5rem; background: var(--bg); color: var(--ink); padding: max(.55rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.55rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left)); }
+.sf-phone h1 { font-size: 1.45rem; font-weight: 800; }
+.sf-phone h2, .sf-phone h3, .sf-phone summary { font-weight: 700; }
+.sf-phone p { margin: .4rem 0; }
+.sf-phone small, .sf-phone time, .sf-phone dt { color: var(--muted); }
+.sf-phone :is(.sf-btn, select) { min-height: 44px; }
+.sf-phone :is(select, textarea) { border: 1px solid var(--border); border-radius: .65rem; background: var(--bg-elev); color: var(--ink); padding: .52rem; font-size: 1rem; max-width: 100%; }
+.sf-phone textarea { display: block; width: 100%; margin: .2rem 0; }
+.sf-phone :is(li, pre, code) { overflow-wrap: anywhere; white-space: pre-wrap; }
+.sf-phone [role=alert] { color: var(--danger); }
+.sf-phone-top, .sf-phone-switch, .sf-phone-actions, .sf-phone-message-meta { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+.sf-phone-switch select { flex: 1 1 auto; width: 0; }
+.sf-phone-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: .4rem; }
+.sf-phone-confirm { margin-top: .65rem; padding: .5rem .65rem; border-inline-start: 3px solid var(--accent); overflow-wrap: anywhere; }
+.sf-phone-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sf-phone-card { padding: .65rem .75rem; border: 1px solid var(--border); border-radius: .8rem; background: var(--bg-elev); margin-bottom: .45rem; }
+.sf-phone-nav { display: grid; flex: 0 0 auto; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .2rem; border-top: 1px solid var(--border); padding-top: .3rem; }
+.sf-phone-nav .sf-btn { padding-inline: .2rem; font-size: .8rem; justify-content: center; }
+.sf-phone-nav [aria-current=page] { color: var(--accent); border-color: var(--accent); }
+.sf-phone-feed { height: 100%; display: flex; flex-direction: column; }
+.sf-phone-messages { flex: 1 1 auto; min-height: 0; list-style: none; overflow-y: auto; }
+.sf-phone-message-meta { margin-bottom: .2rem; font-size: .85rem; }
+.sf-phone-compose { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.sf-phone-compose textarea { flex: 1 1 55%; }
+.sf-phone-device-id { display: block; user-select: all; }
+.sf-phone-totals { display: grid; grid-template-columns: repeat(2, 1fr); gap: .7rem; margin-top: .6rem; }
+.sf-phone-totals dd { font-size: 1.35rem; font-weight: 700; }

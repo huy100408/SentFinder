@@ -4,12 +4,12 @@
 //! `claude -p --output-format stream-json --verbose`, `codex exec --json`). Each line the agent
 //! writes is fed to a [`StreamParser`]. Only what the CLI itself reported is turned into a step
 //! (a command it ran, a tool it called, a message it wrote, whether a tool call failed).
-//! Raw tool output, prompts, environment variables and private reasoning are never stored:
-//! reasoning/thinking items are dropped and tool output only contributes the first 200 redacted
-//! characters of an *error*. Lines that are not JSON, and JSON of an unknown shape, produce no
-//! steps (non-JSON lines are left to the plain output tail).
+//! Command arguments, raw tool output, prompts, environment variables and private reasoning
+//! are not copied into activity. Tool errors can contribute a fixed quota status. Unknown JSON
+//! produces no steps and plain lines are counted without publishing the text.
 
-use sentfinder_core::activity::{ActivityStep, StepKind, clean_text, truncate_chars};
+use sentfinder_core::activity::{ActivityStep, StepKind, truncate_chars};
+use sentfinder_core::usage::{Usage, is_quota_marker};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +31,14 @@ pub struct Parsed {
     pub steps: Vec<ActivityStep>,
     /// Model name reported by the CLI's init event.
     pub model: Option<String>,
+    /// Token usage reported by a final/turn-complete event.
+    pub usage: Option<Usage>,
+    /// Session/thread id the CLI reported (used to resume the run when it is steered).
+    pub session_id: Option<String>,
+    /// The line shows a rate-limit/quota error or a switch to a backup model.
+    pub quota_hit: bool,
+    /// A completed tool result or flushed message; a checkpoint for steering.
+    pub boundary: bool,
 }
 
 const COMMAND_TOOLS: &[&str] = &[
@@ -53,6 +61,12 @@ const HIDDEN_ARG_KEYS: &[&str] = &[
     "patch",
     "diff",
     "input",
+    "command",
+    "commands",
+    "cmd",
+    "code",
+    "args",
+    "argv",
 ];
 const SECRET_ARG_KEYS: &[&str] = &[
     "token",
@@ -65,7 +79,7 @@ const SECRET_ARG_KEYS: &[&str] = &[
     "env",
     "cookie",
 ];
-const ERROR_SNIPPET: usize = 200;
+
 
 pub struct StreamParser {
     fmt: StreamFormat,
@@ -112,6 +126,7 @@ impl StreamParser {
             StreamFormat::Claude => self.claude(&v, now, &mut out),
             StreamFormat::Codex => self.codex(&v, now, &mut out),
         }
+        out.boundary |= out.steps.iter().any(|s| matches!(s.kind, StepKind::Output | StepKind::Message));
         out
     }
 
@@ -134,9 +149,12 @@ impl StreamParser {
     fn hermes(&mut self, v: &Value, now: i64, out: &mut Parsed) {
         match str_of(v, "type") {
             "system" => {
+                out.progress = true;
                 if str_of(v, "subtype") == "init" {
-                    out.progress = true;
                     out.model = non_empty(str_of(v, "model"));
+                    out.session_id = non_empty(str_of(v, "session_id"));
+                } else if is_quota_marker(str_of(v, "message")) || is_quota_marker(str_of(v, "text")) {
+                    out.quota_hit = true;
                 }
             }
             "text" => {
@@ -150,11 +168,15 @@ impl StreamParser {
                 out.steps.push(tool_use_step(now, name, v.get("input")));
             }
             "tool_result" => {
+                out.boundary = true;
                 out.progress = true;
                 self.flush_text(now, &mut out.steps);
                 let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                 let name = non_empty(str_of(v, "name")).unwrap_or_else(|| "tool".into());
                 let output = v.get("output").map(value_text).unwrap_or_default();
+                if is_error && is_quota_marker(&output) {
+                    out.quota_hit = true;
+                }
                 out.steps.push(result_step(
                     now,
                     &name,
@@ -169,6 +191,11 @@ impl StreamParser {
                 let code = v.get("exit_code").and_then(Value::as_i64);
                 let error = non_empty(&v.get("error").map(value_text).unwrap_or_default());
                 let failed = error.is_some() || code.is_some_and(|c| c != 0);
+                if error.as_deref().is_some_and(is_quota_marker) {
+                    out.quota_hit = true;
+                }
+                out.session_id = non_empty(str_of(v, "session_id"));
+                out.usage = v.get("tokens").and_then(hermes_usage);
                 out.steps.push(finished_step(
                     now,
                     failed,
@@ -189,6 +216,7 @@ impl StreamParser {
                 if str_of(v, "subtype") == "init" {
                     out.progress = true;
                     out.model = non_empty(str_of(v, "model"));
+                    out.session_id = non_empty(str_of(v, "session_id"));
                 }
             }
             "assistant" => {
@@ -221,6 +249,7 @@ impl StreamParser {
                     return;
                 };
                 for b in blocks.iter().filter(|b| str_of(b, "type") == "tool_result") {
+                    out.boundary = true;
                     let is_error = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     let name = b
                         .get("tool_use_id")
@@ -228,6 +257,9 @@ impl StreamParser {
                         .and_then(|id| self.tools.get(id).cloned())
                         .unwrap_or_else(|| "tool".into());
                     let output = b.get("content").map(value_text).unwrap_or_default();
+                    if is_error && is_quota_marker(&output) {
+                        out.quota_hit = true;
+                    }
                     out.steps
                         .push(result_step(now, &name, is_error, None, &output));
                 }
@@ -240,6 +272,11 @@ impl StreamParser {
                 } else {
                     None
                 };
+                if error.as_deref().is_some_and(is_quota_marker) {
+                    out.quota_hit = true;
+                }
+                out.session_id = non_empty(str_of(v, "session_id"));
+                out.usage = claude_usage(v);
                 out.steps.push(finished_step(
                     now,
                     failed,
@@ -267,23 +304,19 @@ impl StreamParser {
                     "command_execution" => {
                         let cmd = str_of(item, "command");
                         if !seen && !cmd.is_empty() {
-                            out.steps.push(ActivityStep::new(
-                                now,
-                                StepKind::Command,
-                                &format!("$ {}", first_line(cmd)),
-                                cmd,
-                            ));
+                            out.steps.push(command_step(now));
                         }
                         if !completed && !id.is_empty() {
                             self.started.insert(id);
                         } else if completed {
+                            out.boundary = true;
                             let code = item.get("exit_code").and_then(Value::as_i64);
                             match code {
                                 Some(c) if c != 0 => out.steps.push(ActivityStep::new(
                                     now,
                                     StepKind::Error,
                                     &format!("exit {c}"),
-                                    &format!("$ {}", first_line(cmd)),
+                                    "",
                                 )),
                                 Some(_) => out.steps.push(ActivityStep::new(
                                     now,
@@ -320,13 +353,14 @@ impl StreamParser {
                         }
                         if !completed && !id.is_empty() {
                             self.started.insert(id);
-                        } else if completed && str_of(item, "status") == "failed" {
-                            out.steps.push(ActivityStep::new(
-                                now,
-                                StepKind::Error,
-                                "tool call failed",
-                                "",
-                            ));
+                        } else if completed {
+                            out.boundary = true;
+                            let (kind, title) = if str_of(item, "status") == "failed" {
+                                (StepKind::Error, "tool call failed")
+                            } else {
+                                (StepKind::Output, "tool call done")
+                            };
+                            out.steps.push(ActivityStep::new(now, kind, title, ""));
                         }
                     }
                     _ => {} // reasoning and everything else is ignored
@@ -338,27 +372,89 @@ impl StreamParser {
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("turn failed");
+                if is_quota_marker(msg) {
+                    out.quota_hit = true;
+                }
                 out.steps.push(ActivityStep::new(
                     now,
                     StepKind::Error,
                     "Turn failed",
-                    &truncate_chars(msg, ERROR_SNIPPET),
+                    error_status(msg),
                 ));
             }
             "error" => {
                 out.progress = true;
                 let msg = v.get("message").and_then(Value::as_str).unwrap_or("error");
+                if is_quota_marker(msg) {
+                    out.quota_hit = true;
+                }
                 out.steps.push(ActivityStep::new(
                     now,
                     StepKind::Error,
                     "Error",
-                    &truncate_chars(msg, ERROR_SNIPPET),
+                    error_status(msg),
                 ));
             }
-            "thread.started" | "turn.started" | "turn.completed" => out.progress = true,
+            "thread.started" => {
+                out.progress = true;
+                out.session_id = non_empty(str_of(v, "thread_id"));
+            }
+            "turn.completed" => {
+                out.progress = true;
+                out.usage = codex_usage(v.get("usage"));
+            }
+            "turn.started" => out.progress = true,
             _ => {}
         }
     }
+}
+
+// ── usage extraction ──
+
+fn num(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// hermes `result.tokens {input, output, total, cache_read, cache_write}`.
+fn hermes_usage(t: &Value) -> Option<Usage> {
+    let u = Usage {
+        input: num(t, "input"),
+        output: num(t, "output"),
+        cache_read: num(t, "cache_read"),
+        cache_write: num(t, "cache_write"),
+        reported_cost_usd: None,
+    };
+    // Only a `total` (no split): count it as input so the run still shows token use.
+    let u = if u.total_tokens() == 0 && num(t, "total") > 0 { Usage { input: num(t, "total"), ..u } } else { u };
+    (!u.is_empty()).then_some(u)
+}
+
+/// claude `result.usage {input_tokens, output_tokens, cache_read_input_tokens,
+/// cache_creation_input_tokens}` and `result.total_cost_usd`.
+fn claude_usage(v: &Value) -> Option<Usage> {
+    let t = v.get("usage").cloned().unwrap_or(Value::Null);
+    let u = Usage {
+        input: num(&t, "input_tokens"),
+        output: num(&t, "output_tokens"),
+        cache_read: num(&t, "cache_read_input_tokens"),
+        cache_write: num(&t, "cache_creation_input_tokens"),
+        reported_cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).filter(|c| c.is_finite() && *c >= 0.0),
+    };
+    (!u.is_empty()).then_some(u)
+}
+
+/// codex `turn.completed.usage {input_tokens (includes cached), cached_input_tokens, output_tokens}`.
+fn codex_usage(t: Option<&Value>) -> Option<Usage> {
+    let t = t?;
+    let cached = num(t, "cached_input_tokens");
+    let u = Usage {
+        input: num(t, "input_tokens").saturating_sub(cached),
+        output: num(t, "output_tokens"),
+        cache_read: cached,
+        cache_write: 0,
+        reported_cost_usd: None,
+    };
+    (!u.is_empty()).then_some(u)
 }
 
 // ── step builders ──
@@ -421,16 +517,20 @@ fn tool_use_step(now: i64, name: &str, input: Option<&Value>) -> ActivityStep {
             })
             .map(str::trim)
             .filter(|c| !c.is_empty());
-        if let Some(cmd) = cmd {
-            return ActivityStep::new(
-                now,
-                StepKind::Command,
-                &format!("$ {}", first_line(cmd)),
-                cmd,
-            );
+        if cmd.is_some() {
+            return command_step(now);
         }
     }
     ActivityStep::new(now, StepKind::Tool, name, &compact_args(input))
+}
+
+fn command_step(now: i64) -> ActivityStep {
+    // Shell text may contain positional credentials, prompts, scripts or environment values.
+    ActivityStep::new(now, StepKind::Command, "$ command", "")
+}
+
+fn error_status(output: &str) -> &'static str {
+    if is_quota_marker(output) { "Rate limit or quota reached" } else { "" }
 }
 
 fn result_step(
@@ -444,13 +544,12 @@ fn result_step(
         .map(|d| format!(" · {}", duration(d)))
         .unwrap_or_default();
     if is_error {
-        // Only the start of an error, never the full tool output.
-        let snippet = clean_text(output, ERROR_SNIPPET, false);
+        // Logs may put arbitrary output in an error. Publish only a known status, not a snippet.
         ActivityStep::new(
             now,
             StepKind::Error,
             &format!("{name} failed{dur}"),
-            &snippet,
+            error_status(output),
         )
     } else {
         ActivityStep::new(now, StepKind::Output, &format!("{name} done{dur}"), "")
@@ -476,7 +575,7 @@ fn finished_step(
         now,
         StepKind::Finished,
         &title,
-        &truncate_chars(error.unwrap_or(""), ERROR_SNIPPET),
+        error_status(error.unwrap_or("")),
     )
 }
 
@@ -522,7 +621,7 @@ fn scrub_json(v: &Value) -> Value {
             m.iter()
                 .map(|(k, v)| {
                     let key = k.to_ascii_lowercase();
-                    let v = if SECRET_ARG_KEYS.iter().any(|s| key.contains(s)) {
+                    let v = if SECRET_ARG_KEYS.iter().any(|s| key.contains(s)) || HIDDEN_ARG_KEYS.contains(&key.as_str()) {
                         Value::String("[redacted]".into())
                     } else {
                         scrub_json(v)
@@ -584,17 +683,14 @@ mod tests {
             ]
         );
         assert_eq!(steps[0].title, "Let me check the build.");
-        assert_eq!(steps[1].title, "$ cargo build --release");
-        assert_eq!(steps[1].detail, "cargo build --release\nls");
+        assert_eq!(steps[1].title, "$ command");
+        assert!(steps[1].detail.is_empty());
         assert_eq!(steps[2].title, "terminal done · 1.2 s");
         assert!(!steps.iter().any(|s| s.detail.contains("RAW OUTPUT")));
         assert_eq!(steps[3].title, "read_file");
         assert_eq!(steps[3].detail, "content=<11 chars>, path=src/main.rs");
         assert_eq!(steps[4].title, "read_file failed · 12 ms");
-        assert_eq!(
-            steps[4].detail,
-            "permission denied: /etc/shadow with extra words"
-        );
+        assert!(steps[4].detail.is_empty());
         assert_eq!(steps[6].title, "Finished · 5.0 s");
         assert!(steps.iter().all(|s| s.ts == 7 || s.ts == 8));
     }
@@ -609,7 +705,7 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].kind, StepKind::Finished);
         assert_eq!(steps[0].title, "Finished with errors (exit 1)");
-        assert_eq!(steps[0].detail, "model overloaded");
+        assert!(steps[0].detail.is_empty());
         // Text without a following event is flushed by finish().
         let mut p = StreamParser::new(StreamFormat::Hermes);
         let steps = feed(&mut p, &[r#"{"type":"text","text":"partial answer"}"#]);
@@ -644,11 +740,11 @@ mod tests {
                 StepKind::Finished
             ]
         );
-        assert_eq!(steps[1].title, "$ git status");
+        assert_eq!(steps[1].title, "$ command");
         assert_eq!(steps[2].title, "Bash done");
         assert_eq!(steps[3].detail, "text=<22 chars>");
         assert_eq!(steps[4].title, "mcp__sentfinder__send_message failed");
-        assert_eq!(steps[4].detail, "boom failed");
+        assert!(steps[4].detail.is_empty());
         assert_eq!(steps[5].title, "Finished · 2.5 s");
         let all = serde_json::to_string(&steps).unwrap();
         assert!(!all.contains("PRIVATE REASONING") && !all.contains("RAW STATUS OUTPUT"));
@@ -664,7 +760,7 @@ mod tests {
             ],
         );
         assert_eq!(steps[0].title, "Finished with errors");
-        assert_eq!(steps[0].detail, "hit the turn limit");
+        assert!(steps[0].detail.is_empty());
     }
 
     #[test]
@@ -692,11 +788,12 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (StepKind::Command, "$ bash -lc 'cargo test'".to_string()),
+                (StepKind::Command, "$ command".to_string()),
                 (StepKind::Error, "exit 101".to_string()),
-                (StepKind::Command, "$ ls".to_string()),
+                (StepKind::Command, "$ command".to_string()),
                 (StepKind::Output, "exit 0".to_string()),
                 (StepKind::Tool, "sentfinder/send_message".to_string()),
+                (StepKind::Output, "tool call done".to_string()),
                 (StepKind::Message, "All set.".to_string()),
                 (StepKind::Error, "Turn failed".to_string()),
                 (StepKind::Error, "Error".to_string()),
@@ -751,7 +848,7 @@ mod tests {
                 .all(|s| s.title.chars().count() <= STEP_TITLE_MAX
                     && s.detail.chars().count() <= STEP_DETAIL_MAX)
         );
-        assert!(steps[0].detail.chars().count() == STEP_DETAIL_MAX);
+        assert!(steps[0].detail.is_empty());
         assert_eq!(steps[1].kind, StepKind::Tool);
         assert!(
             steps[1].detail.contains("api_key=[redacted]")
@@ -759,17 +856,85 @@ mod tests {
             "{}",
             steps[1].detail
         );
-        assert_eq!(steps[2].detail, "token: [redacted] plus more words");
+        assert!(steps[2].detail.is_empty());
     }
 
     #[test]
-    fn error_detail_is_capped_at_200_chars() {
+    fn error_output_is_reduced_to_known_status_only() {
         let mut p = StreamParser::new(StreamFormat::Hermes);
-        let out = "e".repeat(5000);
+        let out = format!("HTTP 429 {}", "private".repeat(800));
         let line = format!(
             r#"{{"type":"tool_result","name":"terminal","output":"{out}","is_error":true}}"#
         );
         let steps = feed(&mut p, &[&line]);
-        assert_eq!(steps[0].detail.chars().count(), 200);
+        assert_eq!(steps[0].detail, "Rate limit or quota reached");
+    }
+
+    fn last_of(p: &mut StreamParser, lines: &[&str]) -> (Option<Usage>, Option<String>, bool) {
+        let (mut usage, mut sid, mut quota) = (None, None, false);
+        for l in lines {
+            let r = p.feed_line(l, 1);
+            usage = r.usage.or(usage);
+            sid = r.session_id.or(sid);
+            quota |= r.quota_hit;
+        }
+        (usage, sid, quota)
+    }
+
+    #[test]
+    fn hermes_usage_session_and_quota() {
+        let mut p = StreamParser::new(StreamFormat::Hermes);
+        let (u, sid, quota) = last_of(
+            &mut p,
+            &[
+                r#"{"type":"system","subtype":"init","model":"claude-sonnet-4-5","session_id":"s-init"}"#,
+                r#"{"type":"tool_result","name":"web","is_error":true,"output":"HTTP 429 rate limit"}"#,
+                r#"{"type":"result","session_id":"s-final","exit_code":0,"text":"ok","tokens":{"input":100,"output":20,"total":125,"cache_read":3,"cache_write":2},"duration_ms":10}"#,
+            ],
+        );
+        assert_eq!(u, Some(Usage { input: 100, output: 20, cache_read: 3, cache_write: 2, reported_cost_usd: None }));
+        assert_eq!(sid.as_deref(), Some("s-final"));
+        assert!(quota);
+        // init alone yields the session id; a total-only reading still counts
+        let mut p = StreamParser::new(StreamFormat::Hermes);
+        let (u, sid, quota) = last_of(&mut p, &[r#"{"type":"system","subtype":"init","session_id":"abc"}"#, r#"{"type":"result","tokens":{"total":50}}"#]);
+        assert_eq!((sid.as_deref(), u.map(|u| u.total_tokens()), quota), (Some("abc"), Some(50), false));
+        // assistant prose mentioning a rate limit is not a quota hit
+        let (_, _, quota) = last_of(&mut StreamParser::new(StreamFormat::Hermes), &[r#"{"type":"text","text":"the API has a rate limit of 429 things"}"#]);
+        assert!(!quota);
+    }
+
+    #[test]
+    fn claude_usage_cost_and_session() {
+        let mut p = StreamParser::new(StreamFormat::Claude);
+        let (u, sid, quota) = last_of(
+            &mut p,
+            &[
+                r#"{"type":"system","subtype":"init","model":"claude-opus-4","session_id":"cs1"}"#,
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cs1","total_cost_usd":0.0421,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":300,"cache_creation_input_tokens":40}}"#,
+            ],
+        );
+        assert_eq!(u, Some(Usage { input: 10, output: 5, cache_read: 300, cache_write: 40, reported_cost_usd: Some(0.0421) }));
+        assert_eq!((sid.as_deref(), quota), (Some("cs1"), false));
+        let (_, _, quota) = last_of(&mut StreamParser::new(StreamFormat::Claude), &[r#"{"type":"result","is_error":true,"result":"Claude AI usage limit reached"}"#]);
+        assert!(quota);
+    }
+
+    #[test]
+    fn codex_usage_splits_cached_input_and_reads_thread_id() {
+        let mut p = StreamParser::new(StreamFormat::Codex);
+        let (u, sid, quota) = last_of(
+            &mut p,
+            &[
+                r#"{"type":"thread.started","thread_id":"th-9"}"#,
+                r#"{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":50}}"#,
+            ],
+        );
+        assert_eq!(u, Some(Usage { input: 600, output: 50, cache_read: 400, cache_write: 0, reported_cost_usd: None }));
+        assert_eq!((sid.as_deref(), quota), (Some("th-9"), false));
+        let (_, _, quota) = last_of(&mut StreamParser::new(StreamFormat::Codex), &[r#"{"type":"turn.failed","error":{"message":"429 Too Many Requests"}}"#]);
+        assert!(quota);
+        let (u, _, _) = last_of(&mut StreamParser::new(StreamFormat::Codex), &[r#"{"type":"turn.completed"}"#]);
+        assert!(u.is_none());
     }
 }

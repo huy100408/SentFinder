@@ -1,8 +1,8 @@
 use sentfinder_core::{
-    merge_workspace, now_ms, parse_mentions, render_handoff, word_count, ActionKind, ApprovalStatus,
-    ConnectionMode, Device, FeedKind, GatedAction, HandoffInput, JoinTicket, NewTask, Pipeline,
-    PipelineStep, Platform, Rule, RuleAction, RuleActionKind, RuleTrigger, RunStatus, Store,
-    TaskStatus, TriggerKind,
+    merge_workspace, now_ms, parse_mentions, render_handoff, word_count, ActionKind, ApprovalInput,
+    ApprovalStatus, ConnectionMode, Device, FeedKind, GatedAction, HandoffInput, JoinTicket,
+    NewTask, Pipeline, PipelineStep, Platform, Rule, RuleAction, RuleActionKind, RuleTrigger,
+    RunStatus, Store, TaskStatus, TriggerKind,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -17,6 +17,199 @@ fn host() -> Device {
         last_seen_timestamp: 0,
         is_host: true,
     }
+}
+
+fn handoff_task() -> NewTask {
+    NewTask {
+        title: "Review handoff @hermes".into(),
+        description: "Review the changes".into(),
+        assigned_to: "@Hermes".into(),
+        created_by: "user@WinBox".into(),
+        attachments: vec![],
+        action: None,
+        requester_device_id: "host-ep".into(),
+    }
+}
+
+#[test]
+fn handle_only_inbox_does_not_claim_a_synced_device_task() {
+    let dir = tempdir().unwrap();
+    let store = Store::init(dir.path(), "Crew", host()).unwrap();
+    let (task, _) = store.create_task(handoff_task()).unwrap();
+    let mut wire = serde_json::to_value(&task).unwrap();
+    wire["assigned_device_id"] = serde_json::json!("target-device");
+    store
+        .write_rel(
+            &format!("tasks/{}.json", task.id),
+            &serde_json::to_vec(&wire).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(store.list_tasks().unwrap().len(), 1);
+    assert_eq!(store.inbox("hermes").unwrap(), (vec![], vec![]));
+}
+
+#[test]
+fn device_task_wakes_only_the_bound_agent_and_device() {
+    let dir = tempdir().unwrap();
+    let store = Store::init(dir.path(), "Crew", host()).unwrap();
+    let (task, approval) = store
+        .create_device_task(handoff_task(), "target-device")
+        .unwrap();
+    assert!(approval.is_none());
+    assert_eq!(task.assigned_device_id.as_deref(), Some("target-device"));
+    assert_eq!(store.get_task(&task.id).unwrap(), task);
+    let events = store.read_feed(None, None).unwrap();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.kind, FeedKind::TaskCreated);
+    assert!(
+        event.mentions.is_empty() && event.to_agents.is_empty(),
+        "v0.3 routes solely from these fields"
+    );
+    assert!(event.targets_device_task("@hermes", "target-device"));
+    assert!(!event.targets_device_task("hermes", "Target-device"));
+    assert!(!event.targets_device_task("other", "target-device"));
+    assert_eq!(store.inbox("hermes").unwrap(), (vec![], vec![]));
+    assert_eq!(
+        store.inbox_for_device("hermes", "host-ep").unwrap(),
+        (vec![], vec![])
+    );
+    assert_eq!(
+        store.inbox_for_device("other", "target-device").unwrap(),
+        (vec![], vec![])
+    );
+    assert_eq!(
+        store.inbox_for_device("@hermes", "target-device").unwrap(),
+        (events.clone(), vec![task.clone()])
+    );
+    assert_eq!(
+        store
+            .device_task_for_event(event, "hermes", "target-device")
+            .unwrap(),
+        Some(task.clone())
+    );
+    assert_eq!(
+        store
+            .device_task_for_event(event, "hermes", "host-ep")
+            .unwrap(),
+        None
+    );
+
+    let done = store
+        .update_task_status(&task.id, TaskStatus::Done)
+        .unwrap();
+    assert_eq!(done.assigned_device_id, task.assigned_device_id);
+    assert!(store
+        .device_task_for_event(event, "hermes", "target-device")
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.inbox_for_device("hermes", "target-device").unwrap(),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn device_task_waits_for_both_synced_records() {
+    let sender_dir = tempdir().unwrap();
+    let sender = Store::init(sender_dir.path(), "Crew", host()).unwrap();
+    let (task, _) = sender
+        .create_device_task(handoff_task(), "target-device")
+        .unwrap();
+    let event = sender.read_feed(None, None).unwrap().pop().unwrap();
+    let path = format!("tasks/{}.json", task.id);
+    let bytes = sender.read_rel(&path).unwrap();
+    for event_first in [true, false] {
+        let dir = tempdir().unwrap();
+        let receiver = Store::init(dir.path(), "Crew", host()).unwrap();
+        if event_first {
+            receiver.append_event(event.clone()).unwrap();
+        } else {
+            receiver.write_rel(&path, &bytes).unwrap();
+        }
+        assert!(receiver
+            .inbox_for_device("hermes", "target-device")
+            .unwrap()
+            .0
+            .is_empty());
+        if event_first {
+            receiver.write_rel(&path, &bytes).unwrap();
+        } else {
+            receiver.append_event(event.clone()).unwrap();
+        }
+        assert_eq!(
+            receiver
+                .inbox_for_device("hermes", "target-device")
+                .unwrap()
+                .0,
+            vec![event.clone()]
+        );
+
+        // A v0.3 task writer can drop the optional field. Do not fall back to handle routing.
+        let mut legacy: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        legacy.as_object_mut().unwrap().remove("assigned_device_id");
+        receiver
+            .write_rel(&path, &serde_json::to_vec(&legacy).unwrap())
+            .unwrap();
+        assert!(receiver
+            .get_task(&task.id)
+            .unwrap()
+            .assigned_device_id
+            .is_none());
+        assert!(receiver
+            .inbox_for_device("hermes", "target-device")
+            .unwrap()
+            .0
+            .is_empty());
+    }
+}
+
+#[test]
+fn device_task_rejects_blank_targets_and_approval_actions() {
+    let dir = tempdir().unwrap();
+    let store = Store::init(dir.path(), "Crew", host()).unwrap();
+    assert!(store.create_device_task(handoff_task(), " ").is_err());
+    let mut new = handoff_task();
+    new.assigned_to = "@".into();
+    assert!(store.create_device_task(new, "target-device").is_err());
+    let mut new = handoff_task();
+    new.action = Some(GatedAction {
+        kind: ActionKind::FileDelete,
+        command: None,
+        paths: vec!["fixture.txt".into()],
+        description: "Delete fixture".into(),
+    });
+    assert!(store.create_device_task(new, "target-device").is_err());
+    assert!(store.list_tasks().unwrap().is_empty());
+    assert!(store.list_approvals().unwrap().is_empty());
+    assert!(store.read_feed(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn device_task_does_not_gain_a_handle_only_approval_route() {
+    let dir = tempdir().unwrap();
+    let store = Store::init(dir.path(), "Crew", host()).unwrap();
+    let (task, _) = store
+        .create_device_task(handoff_task(), "target-device")
+        .unwrap();
+    assert!(store
+        .request_approval(ApprovalInput {
+            requested_by: "hermes".into(),
+            requester_device_id: "target-device".into(),
+            target_agent: "hermes".into(),
+            target_device_id: Some("target-device".into()),
+            action: GatedAction {
+                kind: ActionKind::FileDelete,
+                command: None,
+                paths: vec!["fixture.txt".into()],
+                description: "Delete fixture".into(),
+            },
+            task_id: Some(task.id.clone()),
+        })
+        .is_err());
+    assert_eq!(store.get_task(&task.id).unwrap(), task);
+    assert!(store.list_approvals().unwrap().is_empty());
+    assert_eq!(store.read_feed(None, None).unwrap().len(), 1);
 }
 
 #[test]

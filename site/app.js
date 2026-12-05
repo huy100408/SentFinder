@@ -8,28 +8,23 @@
   const queue = [];
 
   const REPO = "https://github.com/huy100408/SentFinder";
-  const LATEST = `${REPO}/releases/latest/download`;
+
   const SF = (window.SF = {
     reduced, isMobile,
     links: {
       repo: REPO,
       releases: `${REPO}/releases`,
-      dmg: `${LATEST}/SentFinder-macos-universal.dmg`,
-      exe: `${LATEST}/SentFinder-windows-x64-setup.exe`,
-      cliMacArm: `${LATEST}/sentfinder-macos-arm64`,
-      cliMacX64: `${LATEST}/sentfinder-macos-x64`,
-      cliWin: `${LATEST}/sentfinder-windows-x64.exe`,
       installMac: "curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash",
       installWin: "irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-windows.ps1 | iex",
       uninstallMac: "curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-macos.sh | bash",
       uninstallWin: "irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/uninstall-windows.ps1 | iex",
     },
-    os: /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "mac" : /Win/.test(navigator.platform || navigator.userAgent) ? "win" : "other",
+    os: /iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? "ios" : /Mac/.test(navigator.platform || navigator.userAgent) ? "mac" : /Win/.test(navigator.platform || navigator.userAgent) ? "win" : "other",
     register(id, fn) { queue.push({ id, fn }); },
     lenis: null,
   });
 
-  // [data-href="dmg"] etc. → real links (single source of truth for URLs)
+  // [data-href="repo"] etc. → real links (asset links are wired only after the release check)
   const wireLinks = () => {
     document.querySelectorAll("[data-href]").forEach((a) => { const u = SF.links[a.dataset.href]; if (u) a.setAttribute("href", u); });
     document.querySelectorAll("[data-text]").forEach((n) => { const u = SF.links[n.dataset.text]; if (u) n.textContent = u; });
@@ -65,7 +60,7 @@
       document.addEventListener("click", (e) => {
         const a = e.target.closest('a[href^="#"]');
         if (!a || a.getAttribute("href").length < 2) return;
-        const target = document.querySelector(a.getAttribute("href"));
+        const target = document.getElementById(a.hash.slice(1));
         if (!target) return;
         e.preventDefault(); lenis.scrollTo(target, { offset: 0, duration: 1.6 });
       });
@@ -504,6 +499,43 @@
 })();
 
 ;
+/* ===== v030: live-log mock plays once when it scrolls into view ===== */
+(() => {
+  SF.register("v030", ({ gsap, ScrollTrigger, reduced, el }) => {
+    if (!el || reduced) return;
+    const log = el.querySelector("[data-log]");
+    if (!log) return;
+    const steps = [...log.querySelectorAll("[data-step]")];
+    const extras = [...log.querySelectorAll(".v030-ctl span, .v030-ends li")];
+    gsap.set(steps, { opacity: 0, x: -14 });
+    const tl = gsap.timeline({ paused: true, defaults: { ease: "power3.out" } });
+    tl.to(steps, { opacity: 1, x: 0, duration: 0.55, stagger: 0.55, clearProps: "transform" }, 0.3)
+      .fromTo(extras, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.06, clearProps: "transform" }, 2.4);
+    ScrollTrigger.create({ trigger: log, start: "top 78%", once: true, onEnter: () => tl.play() });
+  });
+})();
+
+;
+/* ===== v040: chart bars grow, budget meter fills (once, on scroll) ===== */
+(() => {
+  SF.register("v040", ({ gsap, ScrollTrigger, reduced, el }) => {
+    if (!el || reduced) return;
+    const bars = [...el.querySelectorAll(".v040-bars i")];
+    const fill = el.querySelector(".v040-meter__bar i");
+    if (bars.length) {
+      gsap.set(bars, { scaleY: 0 });
+      ScrollTrigger.create({ trigger: ".v040-bars", start: "top 85%", once: true,
+        onEnter: () => gsap.to(bars, { scaleY: 1, duration: 1, ease: "power3.out", stagger: 0.06, clearProps: "transform" }) });
+    }
+    if (fill) {
+      gsap.set(fill, { scaleX: 0 });
+      ScrollTrigger.create({ trigger: ".v040-meter", start: "top 88%", once: true,
+        onEnter: () => gsap.to(fill, { scaleX: 1, duration: 1.4, ease: "power3.out", delay: 0.2, clearProps: "transform" }) });
+    }
+  });
+})();
+
+;
 /* more: tour video (scrubbed scale-in, in-view autoplay, sound toggle) + bento of mini motion graphics */
 (() => {
   SF.register("more", ({ gsap, ScrollTrigger, reduced, isMobile, el }) => {
@@ -671,6 +703,35 @@
       }
     }
     function buildStatic() { buildQR(); gsap.set(el.querySelector("[data-doc]"), { x: 180, y: 16 }); }
+  });
+})();
+
+;
+/* ===== iphone: phone bubbles pop in, float only while on screen ===== */
+(() => {
+  SF.register("iphone", ({ gsap, ScrollTrigger, reduced, el }) => {
+    if (!el) return;
+    ScrollTrigger.create({ trigger: el, start: "top bottom", end: "bottom top", toggleClass: { targets: el, className: "is-live" } });
+    if (reduced) return;
+    const bubbles = [...el.querySelectorAll("[data-bub]")];
+    gsap.set(bubbles, { opacity: 0, y: 14, scale: 0.96 });
+    ScrollTrigger.create({ trigger: ".iphone-stage", start: "top 80%", once: true,
+      onEnter: () => gsap.to(bubbles, { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.5)", stagger: 0.45, delay: 0.2, clearProps: "transform" }) });
+  });
+})();
+
+;
+/* ===== whatsnew: keep ScrollTrigger positions right when a release is opened/closed ===== */
+(() => {
+  SF.register("whatsnew", ({ ScrollTrigger, el }) => {
+    if (!el) return;
+    el.querySelectorAll("details.wn-rel").forEach((d) => d.addEventListener("toggle", () => ScrollTrigger.refresh()));
+    // deep link: /#v0.3.0 opens that release
+    const open = () => {
+      const note = document.getElementById(location.hash.slice(1));
+      if (note?.matches("details.wn-rel") && el.contains(note)) note.open = true;
+    };
+    open(); addEventListener("hashchange", open);
   });
 })();
 
@@ -1006,7 +1067,8 @@
     const sw = $(".download-switch");
     const tabs = $$('[role="tab"]', sw);
     const panels = Object.fromEntries($$(".download-panel").map((p) => [p.dataset.plat, p]));
-    let current = SF.os === "win" ? "win" : "mac";
+    const ORDER = ["mac", "win", "ios"];
+    let current = ["win", "ios"].includes(SF.os) ? SF.os : "mac";
     let busy = null;
     const wipe = (side) => (side === "left" ? "inset(0% 100% 0% 0% round 32px)" : "inset(0% 0% 0% 100% round 32px)");
     const full = "inset(0% 0% 0% 0% round 32px)";
@@ -1016,14 +1078,19 @@
       tabs.forEach((t) => { const on = t.dataset.plat === plat; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; });
     };
     const settle = (plat) => {
-      Object.entries(panels).forEach(([k, p]) => { const on = k === plat; p.classList.toggle("is-active", on); p.setAttribute("aria-hidden", on ? "false" : "true"); p.inert = !on; gsap.set(p, { clearProps: "all" }); });
+      Object.entries(panels).forEach(([k, p]) => {
+        const on = k === plat;
+        p.classList.toggle("is-active", on); p.setAttribute("aria-hidden", on ? "false" : "true"); p.inert = !on;
+        gsap.set(p, { clearProps: "all" });
+        gsap.set($$(".download-way", p), { clearProps: "transform" });
+      });
     };
-    const show = (plat, { instant = false } = {}) => {
-      if (plat === current && !instant) return;
-      const from = panels[current], to = panels[plat], dir = plat === "win" ? 1 : -1;
+    const show = (plat) => {
+      if (plat === current) return;
+      const from = panels[current], to = panels[plat], dir = ORDER.indexOf(plat) > ORDER.indexOf(current) ? 1 : -1;
+      if (busy) { busy.kill(); busy = null; settle(current); }
       current = plat; mark(plat);
-      busy?.kill();
-      if (instant || reduced) { settle(plat); if (!reduced && inView(to)) typeCode($(".download-code code", to)); else if (reduced) { /* final state already */ } return; }
+      if (reduced) { settle(plat); ScrollTrigger.refresh(); return; }
       to.classList.add("is-active"); to.setAttribute("aria-hidden", "false"); to.inert = false; from.inert = true; from.setAttribute("aria-hidden", "true");
       busy = gsap.timeline({ onComplete: () => { settle(plat); busy = null; ScrollTrigger.refresh(); } });
       busy.fromTo(from, { clipPath: full, opacity: 1, filter: "blur(0px)", x: 0 }, { clipPath: wipe(dir > 0 ? "left" : "right"), opacity: 0, filter: "blur(12px)", x: -46 * dir, duration: 0.65, ease: "power3.inOut" }, 0)
@@ -1040,7 +1107,13 @@
         tabs[n].focus(); show(tabs[n].dataset.plat);
       });
     });
-    $$("[data-plat-switch]").forEach((b) => b.addEventListener("click", () => { show(b.dataset.platSwitch); sw.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }); }));
+    $$("[data-plat-switch]").forEach((b) => b.addEventListener("click", () => {
+      tabs.find((t) => t.dataset.plat === b.dataset.platSwitch)?.focus({ preventScroll: true });
+      show(b.dataset.platSwitch);
+      sw.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    }));
+    // Links elsewhere on the page can select a platform before scrolling here.
+    document.querySelectorAll("[data-plat-link]").forEach((a) => a.addEventListener("click", () => show(a.dataset.platLink)));
     // default platform = detected OS ('other' -> macOS); no animation on first paint
     mark(current); settle(current);
 
@@ -1049,7 +1122,7 @@
       const ring = $(".download-ico__ring circle", card), arrow = $(".download-ico__arrow", card), check = $(".download-ico__check", card), ico = $(".download-ico", card);
       let tl;
       card.addEventListener("click", () => {
-        if (reduced) return;
+        if (reduced || !card.hasAttribute("data-asset-ready")) return;
         tl?.kill();
         tl = gsap.timeline({ onComplete: () => gsap.set([ring, check, arrow], { clearProps: "all" }) });
         tl.set(ring, { strokeDashoffset: 100, opacity: 1 })
@@ -1075,23 +1148,32 @@
     }
 
     /* ---------- real release check (lazy, never breaks the page) ---------- */
-    const chip = $(".download-ver"), notice = $(".download-notice");
+    const chip = $(".download-ver"), notice = $(".download-notice"), iosStatus = $("[data-ios-status]");
     const fmt = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
     const pop = (n) => { n.hidden = false; if (!reduced) gsap.fromTo(n, { opacity: 0, y: 12, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: "back.out(1.6)", clearProps: "transform" }); };
-    const fallback = () => {
-      // no published release yet: send every file button to the releases page
-      $$("[data-asset]").forEach((a) => { a.setAttribute("href", links.releases); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener"); });
-      el.dataset.release = "none";
-      if (notice) pop(notice);
-    };
     const apply = (rel) => {
-      const assets = new Map((rel.assets || []).map((a) => [a.name, a]));
+      const assets = new Map((Array.isArray(rel.assets) ? rel.assets : []).filter((asset) =>
+        asset?.state === "uploaded" && Number.isFinite(asset.size) && asset.size > 0 && typeof asset.name === "string" &&
+        asset.browser_download_url === `${links.releases}/download/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(asset.name)}`
+      ).map((asset) => [asset.name, asset]));
       $$("[data-asset]").forEach((a) => {
-        const asset = assets.get(a.dataset.asset), s = $(".download-size", a);
-        if (asset && Number.isFinite(asset.size) && s) s.textContent = fmt(asset.size);
+        const asset = assets.get(a.dataset.asset);
+        if (!asset) return;
+        a.href = asset.browser_download_url;
+        a.hidden = false;
+        a.setAttribute("data-asset-ready", "");
+        const label = $("[data-asset-label]", a), size = $(".download-size", a);
+        if (label) label.textContent = label.dataset.assetLabel;
+        if (size) size.textContent = fmt(asset.size);
       });
-      if (chip && rel.tag_name) { $("[data-ver]", chip).textContent = String(rel.tag_name); pop(chip); }
-      el.dataset.release = String(rel.tag_name || "ok");
+      const cli = $(".download-cli__files");
+      cli.hidden = !$("[data-asset-ready]", cli);
+      iosStatus.textContent = assets.has("SentFinder-ios-unsigned.ipa")
+        ? `Unsigned IPA available in ${rel.tag_name}.`
+        : `No iPhone IPA in the latest stable release (${rel.tag_name}).`;
+      $("[data-ver]", chip).textContent = rel.tag_name;
+      pop(chip);
+      el.dataset.release = rel.tag_name;
     };
     let checked = false;
     const checkRelease = async () => {
@@ -1103,9 +1185,17 @@
         const r = await fetch("https://api.github.com/repos/huy100408/SentFinder/releases?per_page=10", { signal: ac.signal });
         if (!r.ok) throw new Error("status " + r.status);
         const list = await r.json();
-        const rel = Array.isArray(list) ? list.find((x) => x && !x.draft && !x.prerelease && x.tag_name) : null;
-        rel ? apply(rel) : fallback();
-      } catch { fallback(); } finally { clearTimeout(timer); }
+        const rel = Array.isArray(list) ? list.find((x) => x && !x.draft && !x.prerelease && typeof x.tag_name === "string" && x.tag_name) : null;
+        if (!rel) throw new Error("no stable release");
+        apply(rel);
+      } catch {
+        iosStatus.textContent = "Could not verify IPA availability. Check GitHub Releases.";
+        el.dataset.release = "none";
+        pop(notice);
+      } finally {
+        clearTimeout(timer);
+        ScrollTrigger.refresh();
+      }
     };
     ScrollTrigger.create({ trigger: el, start: "top 250%", once: true, onEnter: checkRelease });
     if (el.getBoundingClientRect().top < innerHeight * 2.5) checkRelease();

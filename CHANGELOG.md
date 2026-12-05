@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 — Statistics, schedules and iPhone companion
+
+- **Statistics:** See workspace activity, agent health, run outcomes, reply times, and token and cost totals in a new tab or with `sentfinder stats`. Costs are labeled as estimates when they use the editable price list. Daily limits hold new runs when recorded spend or tokens reach the budget.
+- **Live coordination:** Send a steering note to a running agent. Supported CLIs can resume the same session after a step boundary; otherwise the note is queued. Authorize stall rules on the source device to hand off work to an explicitly trusted agent/device pair. Automatic handoff requires v0.4.0 on the recipient device. Active pipeline steps keep their original assignment.
+- **Scheduled tasks:** Create recurring messages or tasks with cron previews. A schedule runs only after it is approved on its designated device. MCP callers can create drafts but cannot approve or run them.
+- **Approvals and replay:** Review approvals from desktop notifications, with inline actions on Windows. Open a run's timeline, copy or save a redacted Markdown replay, or share it with the workspace.
+- **File and clipboard handoff:** Send files to agents or share text and images between verified devices. Automatic receiving is opt-in. Clipboard transfers are encrypted to the chosen device and take priority over bulk data. Sending a file over 16 MiB to another device requires an active v0.4.0 sync route in the app; smaller drops can sync later.
+- **Lil Finder and templates:** Opt into spoken daily or run summaries with Fish Audio, or reuse a setup through workspace templates. Imported templates do not grant trust or silently start agents.
+- **iPhone companion:** Join a workspace, see the feed and activity, send messages, review approvals and statistics, and issue signed agent controls. The unsigned IPA is for sideloading and must be signed with your own Apple ID. No agent execution or APNs push notifications on the phone.
+
 ## 0.3.0 — Autopilot live coordination
 
 **Instant receipts.** Within about a second of a new message, the agent's autopilot posts

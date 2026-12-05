@@ -8,7 +8,8 @@
 //! stop the autopilot's current run.
 
 use anyhow::{Context, Result, bail};
-use sentfinder_core::activity::{clean_text, truncate_chars};
+use sentfinder_core::activity::clean_text;
+use sentfinder_core::usage::{self, HandoffRule};
 use sentfinder_core::{FeedEvent, FeedKind, Store, atomic_write, now_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -31,6 +32,10 @@ pub enum ControlAction {
     Pause,
     Resume,
     StopRun,
+    /// v0.4.0: add a note to what a (running or idle) agent is doing. Needs no trust.
+    Steer,
+    /// v0.4.0: stop the current run and hand its task to another agent. Needs trust.
+    Handoff,
 }
 
 impl ControlAction {
@@ -39,16 +44,20 @@ impl ControlAction {
             ControlAction::Pause => "pause",
             ControlAction::Resume => "resume",
             ControlAction::StopRun => "stop_run",
+            ControlAction::Steer => "steer",
+            ControlAction::Handoff => "handoff",
         }
     }
 
-    /// Accepts `pause`, `resume`, `stop_run` (and `stop-run`, `stop`).
+    /// Accepts `pause`, `resume`, `stop_run` (and `stop-run`, `stop`), `steer`, `handoff`.
     pub fn parse(s: &str) -> Result<Self> {
         match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
             "pause" => Ok(ControlAction::Pause),
             "resume" => Ok(ControlAction::Resume),
             "stop_run" | "stop" => Ok(ControlAction::StopRun),
-            other => bail!("unknown control action {other:?} (expected pause, resume or stop_run)"),
+            "steer" => Ok(ControlAction::Steer),
+            "handoff" | "hand_off" => Ok(ControlAction::Handoff),
+            other => bail!("unknown control action {other:?} (expected pause, resume, stop_run, steer or handoff)"),
         }
     }
 
@@ -57,9 +66,14 @@ impl ControlAction {
             ControlAction::Pause => "pause",
             ControlAction::Resume => "resume",
             ControlAction::StopRun => "stop its current run",
+            ControlAction::Steer => "take a steering note",
+            ControlAction::Handoff => "hand off its current task",
         }
     }
 }
+
+/// Max characters of a steering note.
+pub const STEER_MAX: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlRequest {
@@ -77,15 +91,23 @@ pub struct ControlRequest {
     pub expires_ms: i64,
     /// Hex ed25519 signature over [`signing_bytes`].
     pub sig: String,
+    /// Steering note (only for [`ControlAction::Steer`]; signed only for that action).
+    #[serde(default)]
+    pub text: String,
+    /// Agent that receives the handed-off task (only for [`ControlAction::Handoff`]; signed
+    /// only for that action).
+    #[serde(default)]
+    pub to: String,
 }
 
 pub fn norm(h: &str) -> String {
     h.trim().trim_start_matches('@').to_ascii_lowercase()
 }
 
-/// The exact bytes that are signed.
+/// The exact bytes that are signed. The steering text / handoff target are appended only for
+/// their own action, so requests written by 0.3.x verify unchanged.
 pub fn signing_bytes(r: &ControlRequest) -> Vec<u8> {
-    let fields = [
+    let mut fields: Vec<&str> = vec![
         r.id.as_str(),
         &r.workspace_id,
         &r.target,
@@ -93,9 +115,15 @@ pub fn signing_bytes(r: &ControlRequest) -> Vec<u8> {
         &r.from_agent,
         &r.from_device,
         &r.reason,
-        &r.issued_ms.to_string(),
-        &r.expires_ms.to_string(),
     ];
+    let (issued, expires) = (r.issued_ms.to_string(), r.expires_ms.to_string());
+    fields.push(&issued);
+    fields.push(&expires);
+    match r.action {
+        ControlAction::Steer => fields.push(&r.text),
+        ControlAction::Handoff => fields.push(&r.to),
+        _ => {}
+    }
     format!("{SIGN_PREFIX}{}", fields.join("\n")).into_bytes()
 }
 
@@ -107,7 +135,7 @@ pub fn control_dir(root: &Path, target: &str) -> PathBuf {
     root.join(".sentfinder").join("control").join(norm(target))
 }
 
-fn valid_handle(h: &str) -> bool {
+pub(crate) fn valid_handle(h: &str) -> bool {
     !h.is_empty()
         && h.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -124,6 +152,23 @@ pub fn build_request(
     reason: &str,
     now: i64,
 ) -> Result<ControlRequest> {
+    build_request_ext(root, workspace_id, target, action, from_agent, reason, "", "", now)
+}
+
+/// [`build_request`] with the steering `text` (for [`ControlAction::Steer`]) or the handoff
+/// target `to` (for [`ControlAction::Handoff`]).
+#[allow(clippy::too_many_arguments)]
+pub fn build_request_ext(
+    root: &Path,
+    workspace_id: &str,
+    target: &str,
+    action: ControlAction,
+    from_agent: &str,
+    reason: &str,
+    text: &str,
+    to: &str,
+    now: i64,
+) -> Result<ControlRequest> {
     let target = norm(target);
     let from_agent = norm(from_agent);
     if !valid_handle(&target) {
@@ -132,6 +177,26 @@ pub fn build_request(
     if from_agent.is_empty() || from_agent.contains('\n') {
         bail!("who is asking? (empty or invalid from_agent)");
     }
+    let (text, to) = match action {
+        ControlAction::Steer => {
+            let t = clean_text(text, STEER_MAX, true);
+            if t.is_empty() {
+                bail!("a steering note needs some text");
+            }
+            (t, String::new())
+        }
+        ControlAction::Handoff => {
+            let to = norm(to);
+            if !valid_handle(&to) {
+                bail!("hand off to which agent? (got {to:?})");
+            }
+            if to == target {
+                bail!("an agent cannot hand its task off to itself");
+            }
+            (String::new(), to)
+        }
+        _ => (String::new(), String::new()),
+    };
     let mut req = ControlRequest {
         id: format!("c-{}", uuid::Uuid::new_v4().simple()),
         workspace_id: workspace_id.to_string(),
@@ -143,6 +208,8 @@ pub fn build_request(
         issued_ms: now,
         expires_ms: now + CONTROL_TTL_MS,
         sig: String::new(),
+        text,
+        to,
     };
     // The device id is part of the signed bytes, so learn it before signing.
     req.from_device = sentfinder_net::local_device_id(root)?;
@@ -160,12 +227,29 @@ pub fn issue(
     from_agent: &str,
     reason: &str,
 ) -> Result<ControlRequest> {
+    issue_ext(root, target, action, from_agent, reason, "", "")
+}
+
+/// [`issue`] with a steering `text` or handoff target `to`. Steering requests add no line of
+/// their own: the target's autopilot announces `🧭 @x steered @me: …` when it applies the note.
+pub fn issue_ext(
+    root: &Path,
+    target: &str,
+    action: ControlAction,
+    from_agent: &str,
+    reason: &str,
+    text: &str,
+    to: &str,
+) -> Result<ControlRequest> {
     let store = Store::open(root)
         .with_context(|| format!("{} is not a SentFinder workspace", root.display()))?;
     let ws = store.workspace()?;
-    let req = build_request(root, &ws.id, target, action, from_agent, reason, now_ms())?;
+    let req = build_request_ext(root, &ws.id, target, action, from_agent, reason, text, to, now_ms())?;
     let path = control_dir(root, &req.target).join(format!("{}.json", req.id));
     atomic_write(&path, &serde_json::to_vec_pretty(&req)?)?;
+    if action == ControlAction::Steer {
+        return Ok(req);
+    }
     let who = if req.from_agent == "user" {
         "You".to_string()
     } else {
@@ -175,8 +259,14 @@ pub fn issue(
         ControlAction::Pause => "⏸",
         ControlAction::Resume => "▶️",
         ControlAction::StopRun => "⏹",
+        ControlAction::Handoff => "🤝",
+        ControlAction::Steer => "🧭",
     };
-    let mut text = format!("{icon} {who} asked @{} to {}", req.target, action.verb());
+    let mut text = if action == ControlAction::Handoff {
+        format!("{icon} {who} asked @{} to hand off its current task to @{}", req.target, req.to)
+    } else {
+        format!("{icon} {who} asked @{} to {}", req.target, action.verb())
+    };
     if !req.reason.is_empty() {
         text.push_str(&format!(": {}", req.reason));
     }
@@ -206,7 +296,7 @@ pub fn post_system(
         kind: FeedKind::System,
         author: author.to_string(),
         device_id: device_id.to_string(),
-        text: truncate_chars(text, 1000),
+        text: clean_text(text, 1000, true),
         mentions: vec![],
         to_agents,
         attachments: vec![],
@@ -285,6 +375,61 @@ pub fn is_trusted(trust: &[TrustEntry], agent: &str, device_id: &str) -> bool {
         .any(|t| t.device_id == device_id && (t.agent == "*" || t.agent == agent))
 }
 
+/// A unique registered destination with an exact local trust entry (not a wildcard).
+pub(crate) fn handoff_device(store: &Store, root: &Path, from: &str, to: &str) -> Result<String> {
+    anyhow::ensure!(valid_handle(to) && to != from, "invalid handoff destination");
+    let ws = store.workspace()?;
+    let mut agents = ws.agents.iter().filter(|a| norm(&a.handle) == to);
+    let id = agents.next().and_then(|a| a.device_id.clone()).context("handoff agent has no configured device")?;
+    anyhow::ensure!(agents.next().is_none() && ws.devices.iter().any(|d| d.id == id), "ambiguous/unknown handoff device");
+    anyhow::ensure!(load_trust(root).iter().any(|t| t.agent == to && t.device_id == id), "handoff recipient is not explicitly trusted");
+    Ok(id)
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct HandoffGrant {
+    pub rule: HandoffRule,
+    pub source_device_id: String,
+    pub target_device_id: String,
+}
+
+pub(crate) fn handoff_grant_path(root: &Path, agent: &str) -> Option<PathBuf> {
+    valid_handle(agent).then(|| local_dir(root).join(format!("handoff-{agent}.json")))
+}
+
+pub(crate) fn load_handoff_grant(root: &Path, agent: &str) -> Option<HandoffGrant> {
+    let bytes = std::fs::read(handoff_grant_path(root, agent)?).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Apply synced rule edits. Only the source explicitly selected by the local operator can gain
+/// a local grant. For a removal, revoke its grant even if an old synced proposal later returns.
+pub fn configure_handoff_rules(root: &Path, rules: &[HandoffRule], local_agent: Option<&str>) -> Result<()> {
+    let Some(agent) = local_agent.map(norm) else {
+        return usage::save_handoff_rules(root, rules);
+    };
+    let path = handoff_grant_path(root, &agent).context("invalid handoff source")?;
+    let mut rows = rules.iter().filter(|r| norm(&r.agent) == agent);
+    let grant = if let Some(r) = rows.next() {
+        anyhow::ensure!(rows.next().is_none(), "duplicate handoff rules for this agent");
+        let rule = HandoffRule { agent: agent.clone(), to: norm(&r.to), after_secs: r.after_secs.max(30) };
+        let target_device_id = handoff_device(&Store::open(root)?, root, &agent, &rule.to)?;
+        Some(HandoffGrant { rule, source_device_id: crate::device_id(root)?, target_device_id })
+    } else {
+        None
+    };
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    usage::save_handoff_rules(root, rules)?;
+    if let Some(grant) = grant {
+        atomic_write(&path, &serde_json::to_vec_pretty(&grant)?)?;
+    }
+    Ok(())
+}
+
 // ───────────────────────── verification ─────────────────────────
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,8 +466,17 @@ pub fn verify(req: &ControlRequest, ctx: &VerifyCtx) -> Verdict {
         &req.from_device,
         &req.reason,
     ];
-    if fields.iter().any(|f| f.contains('\n')) || req.id.is_empty() {
+    if fields.iter().any(|f| f.contains('\n')) || req.id.is_empty() || req.to.contains('\n') {
         return Verdict::Invalid("malformed request".into());
+    }
+    if req.text.chars().count() > STEER_MAX {
+        return Verdict::Invalid("steering note too long".into());
+    }
+    if req.action == ControlAction::Steer && req.text.trim().is_empty() {
+        return Verdict::Invalid("empty steering note".into());
+    }
+    if req.action == ControlAction::Handoff && !valid_handle(&req.to) {
+        return Verdict::Invalid("handoff without a valid target".into());
     }
     if !sentfinder_net::verify_device_sig(&req.from_device, &signing_bytes(req), &req.sig) {
         return Verdict::Invalid("bad signature".into());
@@ -333,16 +487,19 @@ pub fn verify(req: &ControlRequest, ctx: &VerifyCtx) -> Verdict {
     if req.target != norm(ctx.me) {
         return Verdict::Ignore("different target".into());
     }
-    if req.expires_ms <= req.issued_ms || req.expires_ms - req.issued_ms > CONTROL_TTL_MS {
+    if !(1..=CONTROL_TTL_MS).contains(&req.expires_ms.saturating_sub(req.issued_ms)) {
         return Verdict::Invalid("invalid validity window".into());
     }
-    if req.issued_ms > ctx.now + CLOCK_SKEW_MS {
+    if req.issued_ms > ctx.now.saturating_add(CLOCK_SKEW_MS) {
         return Verdict::Ignore("issued in the future".into());
     }
     if ctx.now > req.expires_ms {
         return Verdict::Ignore("expired".into());
     }
-    if req.from_device == ctx.local_device_id
+    // A steering note is just content any workspace member may send; everything that stops or
+    // holds a run needs the issuer to be trusted (or on this machine).
+    if req.action == ControlAction::Steer
+        || req.from_device == ctx.local_device_id
         || is_trusted(ctx.trust, &req.from_agent, &req.from_device)
     {
         Verdict::Accept
@@ -358,6 +515,11 @@ pub fn verify(req: &ControlRequest, ctx: &VerifyCtx) -> Verdict {
 pub struct ControlState {
     #[serde(default)]
     pub processed: Vec<String>,
+    /// Keep every still-valid request even if the legacy display/history cap is exceeded.
+    #[serde(default)]
+    live_processed: std::collections::BTreeMap<String, i64>,
+    #[serde(default)]
+    pub budget_paused: bool,
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
@@ -430,8 +592,8 @@ impl Controller {
         }
     }
 
-    /// New, decided requests (accepted ones are recorded as processed; so are untrusted and
-    /// ignored ones, but not forged ones). The caller applies [`Verdict::Accept`] decisions with
+    /// Newly accepted/rejected requests. Persist valid IDs before returning actionable decisions;
+    /// invalid signatures cannot consume an ID. The caller applies [`Verdict::Accept`] decisions with
     /// [`Controller::apply`] and announces [`Verdict::Untrusted`] / [`Verdict::Invalid`] ones.
     pub fn poll(&mut self, now: i64) -> Vec<Decision> {
         let dir = control_dir(&self.root, &self.me);
@@ -439,6 +601,7 @@ impl Controller {
             return vec![];
         };
         let trust = load_trust(&self.root);
+        self.state.live_processed.retain(|_, expiry| *expiry >= now);
         let files: Vec<(String, PathBuf)> = rd
             .flatten()
             .filter_map(|e| {
@@ -446,7 +609,7 @@ impl Controller {
                 let stem = name.strip_suffix(".json")?.to_string();
                 Some((stem, e.path()))
             })
-            .filter(|(stem, _)| !self.state.processed.contains(stem))
+            .filter(|(stem, _)| !self.state.processed.contains(stem) && !self.state.live_processed.contains_key(stem))
             .collect();
         if files.is_empty() {
             return vec![];
@@ -465,6 +628,7 @@ impl Controller {
         // Oldest first so a pause followed by a resume ends up resumed.
         parsed.sort_by_key(|(r, _)| (r.issued_ms, r.id.clone()));
         let mut dirty = false;
+        let prior = self.state.clone();
         for (req, stem) in parsed {
             let ctx = VerifyCtx {
                 workspace_id: &self.workspace_id,
@@ -475,7 +639,7 @@ impl Controller {
                 processed: &self.state.processed,
             };
             let mut verdict = verify(&req, &ctx);
-            if stem != req.id && !matches!(verdict, Verdict::Ignore(_)) {
+            if stem != req.id {
                 verdict = Verdict::Invalid("file name does not match the request id".into());
             }
             match &verdict {
@@ -485,16 +649,19 @@ impl Controller {
                         continue;
                     }
                 }
-                _ => {
+                Verdict::Accept | Verdict::Untrusted => {
                     self.state.remember(&req.id);
-                    self.state.remember(&stem);
+                    self.state.live_processed.insert(req.id.clone(), req.expires_ms);
                     dirty = true;
                 }
+                Verdict::Ignore(_) => continue,
             }
             out.push(Decision { req, verdict });
         }
-        if dirty {
-            self.save();
+        if dirty && let Err(e) = save_state(&self.root, &self.me, &self.state) {
+            tracing::warn!("could not persist control replay state for @{}: {e:#}", self.me);
+            self.state = prior;
+            out.retain(|d| matches!(d.verdict, Verdict::Invalid(_)));
         }
         out
     }
@@ -504,6 +671,7 @@ impl Controller {
         let before = self.state.paused;
         match req.action {
             ControlAction::Pause => {
+                self.state.budget_paused = false;
                 self.state.paused = true;
                 self.state.paused_by = Some(req.from_agent.clone());
                 self.state.pause_reason = Some(req.reason.clone()).filter(|r| !r.is_empty());
@@ -511,16 +679,27 @@ impl Controller {
             }
             ControlAction::Resume => self.clear_pause(),
             ControlAction::StopRun => {}
+            ControlAction::Steer | ControlAction::Handoff => {}
         }
         self.save();
         before != self.state.paused
     }
 
     pub fn clear_pause(&mut self) {
+        self.state.budget_paused = false;
         self.state.paused = false;
         self.state.paused_by = None;
         self.state.pause_reason = None;
         self.state.paused_ms = None;
+        self.save();
+    }
+
+    pub fn pause_for_budget(&mut self, reason: &str, now: i64) {
+        self.state.budget_paused = true;
+        self.state.paused = true;
+        self.state.paused_by = Some("budget".into());
+        self.state.pause_reason = Some(reason.into());
+        self.state.paused_ms = Some(now);
         self.save();
     }
 }
@@ -542,6 +721,8 @@ pub fn announce_rejected(
         ControlAction::Pause => "pause",
         ControlAction::Resume => "resume",
         ControlAction::StopRun => "stop-run",
+        ControlAction::Steer => "steer",
+        ControlAction::Handoff => "handoff",
     };
     let text = format!("🚫 Ignored {what} of @{} from {from}: {why}", norm(me));
     if let Err(e) = post_system(store, me, device_id, &text, vec![], None) {
@@ -569,6 +750,36 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn save_authorizes_only_the_selected_rule_and_removal_revokes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = workspace(root);
+        let device = crate::device_id(root).unwrap();
+        store.ensure_agent("reviewer", None, Some(device.clone())).unwrap();
+        let rules = [
+            HandoffRule { agent: "writer".into(), to: "reviewer".into(), after_secs: 90 },
+            HandoffRule { agent: "tester".into(), to: "reviewer".into(), after_secs: 300 },
+        ];
+        set_trusted(root, "*", &device, true).unwrap();
+        assert!(configure_handoff_rules(root, &rules, Some("writer")).is_err());
+        set_trusted(root, "reviewer", &device, true).unwrap();
+        configure_handoff_rules(root, &rules, None).unwrap();
+        assert!(load_handoff_grant(root, "writer").is_none());
+        configure_handoff_rules(root, &rules, Some("writer")).unwrap();
+        let grant = load_handoff_grant(root, "writer").unwrap();
+        assert_eq!(grant.rule, rules[0]);
+        assert_eq!(grant.source_device_id, device);
+        assert_eq!(grant.target_device_id, device);
+        assert!(load_handoff_grant(root, "tester").is_none());
+        let synced = store.manifest().unwrap();
+        assert!(synced.iter().any(|p| p.rel_path == "handoff.json"));
+        assert!(!synced.iter().any(|p| p.rel_path.contains("handoff-writer")));
+        configure_handoff_rules(root, &rules[1..], Some("writer")).unwrap();
+        configure_handoff_rules(root, &rules, None).unwrap();
+        assert!(load_handoff_grant(root, "writer").is_none());
     }
 
     /// A second "device": its own folder (and so its own key) acting as the issuer.
@@ -702,6 +913,28 @@ mod tests {
             verify(&r, &ctx(&ws, "bot", &local, 1_001, &t, &[])),
             Verdict::Untrusted
         );
+    }
+
+    #[test]
+    fn steer_text_and_handoff_recipient_are_signed_and_replay_checked() {
+        let sender = issuer();
+        let local = issuer();
+        let now = 1_000;
+        let check = ctx("workspace", "bot", &local.device, now, &[], &[]);
+        let mut steer = build_request_ext(sender.dir.path(), "workspace", "bot", ControlAction::Steer,
+            "alice", "", "Use this fixture\nthen report", "", now).unwrap();
+        assert_eq!(verify(&steer, &check), Verdict::Accept);
+        assert!(matches!(verify(&steer, &ctx("workspace", "bot", &local.device, now, &[], &[steer.id.clone()])), Verdict::Ignore(_)));
+        steer.text.push('!');
+        assert!(matches!(verify(&steer, &check), Verdict::Invalid(_)));
+        let mut handoff = build_request_ext(sender.dir.path(), "workspace", "bot", ControlAction::Handoff,
+            "alice", "", "", "helper", now).unwrap();
+        assert_eq!(verify(&handoff, &check), Verdict::Untrusted);
+        let trust = [TrustEntry { agent: "alice".into(), device_id: sender.device.clone(), added_ms: now }];
+        let check = ctx("workspace", "bot", &local.device, now, &trust, &[]);
+        assert_eq!(verify(&handoff, &check), Verdict::Accept);
+        handoff.to = "other".into();
+        assert!(matches!(verify(&handoff, &check), Verdict::Invalid(_)));
     }
 
     #[test]

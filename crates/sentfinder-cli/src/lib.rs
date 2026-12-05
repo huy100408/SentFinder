@@ -1,10 +1,18 @@
 //! Library half of the `sentfinder` CLI: the MCP server and shared helpers, so the Tauri app
 //! and integration tests can reuse them.
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod autopilot;
 pub mod control;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod mcp;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod scheduler;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod sse;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod stats;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod stream;
 
 use anyhow::Result;
@@ -27,6 +35,7 @@ pub fn this_platform() -> Platform {
 }
 
 /// Human-friendly device name (hostname).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn device_name() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))

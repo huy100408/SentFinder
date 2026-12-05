@@ -1,7 +1,7 @@
 {
   "name": "sentfinder",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-notification": "^2.8.0",
+    "jsqr": "1.4.0",
     "lucide-react": "^1.87.0",
     "motion": "^15.0.0",
     "react": "^19.2.0",

@@ -324,7 +324,9 @@ pub fn redact(line: &str) -> String {
         }
         if let Some((k, v)) = word.split_once(['=', ':']) {
             let key = k.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-').to_ascii_lowercase();
-            if SECRET_KEYS.iter().any(|s| key.ends_with(s)) {
+            let value = v.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+            let credential_value = value.len() >= 16 && SECRET_PREFIXES.iter().any(|p| value.starts_with(p));
+            if credential_value || SECRET_KEYS.iter().any(|s| key.ends_with(s)) {
                 if v.is_empty() {
                     redact_next = true; // `token: value`
                     out.push(word.to_string());

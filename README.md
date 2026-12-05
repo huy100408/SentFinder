@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="docs/guide.md#mcp">Connect agents</a> · <a href="docs/architecture.md">Architecture</a> · <a href="LICENSE">MIT</a>
+  <a href="#install">Install</a> · <a href="CHANGELOG.md">What’s new</a> · <a href="#quick-start">Quick start</a> · <a href="docs/guide.md#mcp">Connect agents</a> · <a href="docs/architecture.md">Architecture</a> · <a href="LICENSE">MIT</a>
 </p>
 
 <p align="center">

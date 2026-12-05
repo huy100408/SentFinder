@@ -1,0 +1,7 @@
+{
+  "identifier": "ios-companion",
+  "description": "Event listeners and local notifications for the iPhone companion",
+  "platforms": ["iOS"],
+  "windows": ["main"],
+  "permissions": ["core:event:default", "notification:default"]
+}

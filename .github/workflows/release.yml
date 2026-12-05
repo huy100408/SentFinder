@@ -90,14 +90,13 @@ jobs:
           if-no-files-found: error
 
   ios:
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Skip iOS packaging
-        run: echo '::notice::Skipping iOS packaging. App Store signing is not configured; this job is not required to publish desktop releases.'
+    uses: ./.github/workflows/ios.yml
+    permissions:
+      contents: read
 
   publish:
-    needs: desktop
+    needs: [desktop, ios]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +107,7 @@ jobs:
           pattern: sentfinder-*
           path: release-assets
           merge-multiple: true
-      - name: Verify and publish desktop assets
+      - name: Verify and publish release assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,7 +116,7 @@ jobs:
         run: |
           cd release-assets
           assets=()
-          for asset in SentFinder-macos-universal.dmg SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe SentFinder-macos-universal.app.tar.gz; do
+          for asset in SentFinder-macos-universal.dmg SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe SentFinder-macos-universal.app.tar.gz SentFinder-ios-unsigned.ipa; do
             sha256sum -c "$asset.sha256"
             assets+=("$asset" "$asset.sha256")
           done

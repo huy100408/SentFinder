@@ -1,3 +1,5 @@
+import type { RunMetrics } from "./engine";
+
 export type Platform = "macos" | "windows" | "ios" | "linux" | "unknown";
 
 export type ConnectionMode =
@@ -359,7 +361,7 @@ export interface ControlRequest {
 export interface TrustedController { agent: string; device_id: string; added_ms: number }
 
 /** One finished autopilot run (local history, newest first). */
-export interface RunRecord {
+export interface RunRecord extends RunMetrics {
   started_ms: number; finished_ms: number; summary: string; end_reason: EndReason | null; end_detail: string;
   exit_code: number | null; steps: number;
 }

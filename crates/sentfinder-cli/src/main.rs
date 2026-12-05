@@ -110,6 +110,21 @@ enum Cmd {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// Propose, approve, and run recurring messages or tasks
+    Schedule {
+        dir: PathBuf,
+        #[command(subcommand)]
+        cmd: sentfinder_cli::scheduler::ScheduleCmd,
+    },
+    /// Workspace statistics: messages, tasks, approvals, runs, tokens/cost, agent health, devices
+    Stats {
+        dir: PathBuf,
+        /// Window in days, ending today (1 = today)
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// Show what agents are doing right now (live steps, queue, pause state)
     Activity {
         dir: PathBuf,
@@ -118,9 +133,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Ask an agent's autopilot to pause, resume or stop its current run. Signed with this
-    /// device's key; the target device only acts on it if it trusts this agent+device
-    /// (requests from the same machine are always accepted).
+    /// Send a signed pause, resume, stop, steer or handoff request to an autopilot.
     Control {
         dir: PathBuf,
         #[arg(value_enum)]
@@ -128,6 +141,12 @@ enum Cmd {
         agent: String,
         #[arg(long, default_value = "")]
         reason: String,
+        /// Steering note (for steer)
+        #[arg(long, default_value = "")]
+        text: String,
+        /// Destination agent (for handoff)
+        #[arg(long, default_value = "")]
+        to: String,
         /// Who is asking (an agent handle, or `user`)
         #[arg(long = "as", default_value = "user")]
         as_agent: String,
@@ -164,6 +183,8 @@ enum ControlArg {
     Pause,
     Resume,
     StopRun,
+    Steer,
+    Handoff,
 }
 
 #[derive(Subcommand)]
@@ -238,7 +259,7 @@ async fn main() -> Result<()> {
         Cmd::Feed { dir, agent, limit } => {
             let store = Store::open(&dir)?;
             let events = match agent {
-                Some(a) => store.inbox(&a)?.0,
+                Some(a) => store.inbox_for_device(&a, &device_id(&dir)?)?.0,
                 None => store.read_feed(None, None)?,
             };
             let skip = events.len().saturating_sub(limit);
@@ -286,6 +307,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Autopilot { dir, agent, poll, timeout, max_runs_per_hour, max_agent_turns, catch_up, no_notify, once, model, stall_secs, command } => {
+            let _scheduler = (!once).then(|| sentfinder_cli::scheduler::spawn(dir.clone()));
             sentfinder_cli::autopilot::run(
                 &dir,
                 sentfinder_cli::autopilot::AutopilotOptions {
@@ -306,17 +328,25 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        Cmd::Stats { dir, days, json } => sentfinder_cli::stats::run(&dir, days, json),
+        Cmd::Schedule { dir, cmd } => sentfinder_cli::scheduler::run_command(&dir, cmd),
         Cmd::Activity { dir, agent, json } => activity(&dir, agent, json),
-        Cmd::Control { dir, action, agent, reason, as_agent } => {
+        Cmd::Control { dir, action, agent, reason, text, to, as_agent } => {
             let action = match action {
                 ControlArg::Pause => ControlAction::Pause,
                 ControlArg::Resume => ControlAction::Resume,
                 ControlArg::StopRun => ControlAction::StopRun,
+                ControlArg::Steer => ControlAction::Steer,
+                ControlArg::Handoff => ControlAction::Handoff,
             };
             let from = if as_agent.trim_start_matches('@') == "user" { "user".to_string() } else { author_for(&as_agent) };
-            let req = control::issue(&dir, &agent, action, &from, &reason)?;
+            let req = control::issue_ext(&dir, &agent, action, &from, &reason, &text, &to)?;
             println!("sent {} {} to @{} ({})", req.id, req.action.as_str(), req.target, req.reason);
-            println!("It takes effect only if @{} runs on a device that trusts this device (or this is that device).", req.target);
+            match action {
+                ControlAction::Steer => println!("@{} can apply this note from a workspace device without control trust.", req.target),
+                ControlAction::Handoff => println!("The source must trust the sender and explicitly trust the configured destination agent/device pair."),
+                _ => println!("It takes effect only if @{} runs on a device that trusts this device (or this is that device).", req.target),
+            }
             Ok(())
         }
         Cmd::Trust { dir, cmd } => {
@@ -470,6 +500,7 @@ async fn serve(dir: &Path, net: NetArgs) -> Result<()> {
         println!("Reconnecting to \"{}\" host {}", ticket.workspace_name, short(&ticket.endpoint_id));
         Node::join(&ticket, dir, net.options()).await?.0
     };
+    let _scheduler = sentfinder_cli::scheduler::spawn(dir.to_path_buf());
     run_until_ctrl_c(node).await
 }
 

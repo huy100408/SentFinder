@@ -19,6 +19,21 @@ beforeEach(() => { invoke.mockClear(); vi.useFakeTimers({ toFake: ["Date", "setI
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("ActivityPanel", () => {
+  it("sends a steering note and a separate handoff request", async () => {
+    const notify = vi.fn();
+    render(<ActivityPanel activity={[mk()]} onClose={() => {}} workspaceId="w1" notify={notify} />);
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    fireEvent.change(screen.getByLabelText("Steering note"), { target: { value: "  Use blue  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send note" }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("Steering note sent to @hermes-mac."));
+    expect(invoke).toHaveBeenCalledWith("steer_agent", { workspaceId: "w1", agent: "hermes-mac", text: "Use blue" });
+    fireEvent.click(screen.getByRole("button", { name: "Hand off" }));
+    fireEvent.change(screen.getByLabelText("Trusted destination agent"), { target: { value: "@helper" } });
+    fireEvent.click(screen.getByRole("button", { name: "Request handoff" }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining("checks trust")));
+    expect(invoke).toHaveBeenCalledWith("handoff_task", { workspaceId: "w1", agent: "hermes-mac", to: "helper", note: null });
+  });
+
   it("renders device, platform, state badge, summary, elapsed, links and the streaming tail", () => {
     render(<ActivityPanel activity={[mk()]} onClose={() => {}} />);
     expect(screen.getByText("@hermes-mac")).toBeTruthy();

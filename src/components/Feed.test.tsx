@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Feed, NewMessagesPill } from "./Feed";
+import * as api from "../lib/api";
 import type { FeedEvent, WorkspaceState } from "../lib/types";
 
 afterEach(cleanup);
@@ -17,6 +18,18 @@ const noop = () => {};
 const renderFeed = (events: FeedEvent[]) => <Feed events={events} state={state} onOpenLive={noop} onError={noop} />;
 
 describe("Feed cards", () => {
+  it("labels file drops without ever resolving them as image thumbnails", () => {
+    const attachmentPath = vi.spyOn(api, "attachmentPath").mockResolvedValue("C:/fixture/huge.png");
+    try {
+      render(renderFeed([ev("drop", "📎 File drop for @hermes: huge.png", undefined, { kind: "system", attachments: ["12345678.png"] })]));
+      expect(screen.getByText("Attachment · 12345678")).toBeTruthy();
+      expect(attachmentPath).not.toHaveBeenCalled();
+      expect(screen.queryByRole("img", { name: "Attachment" })).toBeNull();
+    } finally {
+      attachmentPath.mockRestore();
+    }
+  });
+
   it("renders author, mention chips and groups consecutive messages", () => {
     const { container } = render(renderFeed([ev("a", "hi @hermes please look"), ev("b", "second", 1_700_000_030_000)]));
     expect(screen.getAllByText("user@Mac")).toHaveLength(1); // grouped: header only on the first

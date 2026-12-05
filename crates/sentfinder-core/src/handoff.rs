@@ -114,6 +114,7 @@ mod tests {
             title: "Ship it".into(),
             description: String::new(),
             assigned_to: "hermes".into(),
+            assigned_device_id: None,
             created_by: "user".into(),
             status: TaskStatus::InProgress,
             handoff_report: None,

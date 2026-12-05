@@ -6,6 +6,8 @@ import type { Agent, AgentCli, AutopilotStatus, Device, RunRecord, TrustedContro
 import { END_REASON_LABEL, formatCommand, normalizeHandle, parseCommand, presetFor, runDuration } from "../lib/services";
 import { AgentAvatar } from "./AgentAvatar";
 import { Modal } from "./Modal";
+import { HandoffSettings } from "./HandoffSettings";
+import { RunActions } from "./RunActions";
 
 /** Animated on/off switch (role="switch") used in the sidebar rows and the Autopilot popup. */
 export function AutopilotSwitch({ checked, onChange, label, busy, disabled }: {
@@ -219,7 +221,7 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
 
         <section className="ap-trust" aria-label="Who can pause or stop this device's agents">
           <h3 className="ap-h">Who can pause/stop this device's agents</h3>
-          <p className="ap-sub">A trusted agent on another device can pause, resume or stop the current run of your agents here. It can never grant permissions or run commands.</p>
+          <p className="ap-sub">A trusted agent on another device can pause, resume, stop or request handoff of a run here. An explicitly trusted pair can also receive handoffs. Trust never grants permissions or runs commands directly.</p>
           <ul className="ap-checklist">
             <li><label className="ap-check"><input type="checkbox" checked disabled readOnly aria-label="This device (always)" /><span>This device (always)</span></label></li>
             {[...remoteRows, ...extraRows].map((r) => {
@@ -236,6 +238,8 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
           {!remoteRows.length && !extraRows.length && <p className="ap-empty">No agents on other devices yet.</p>}
         </section>
 
+        <HandoffSettings key={workspaceId} workspaceId={workspaceId} agents={agents} autopilots={autopilots} trusted={trusted} localId={localId} reloadTrust={loadTrust} notify={notify} />
+
         <section className="ap-history" aria-label="Run history">
           <h3 className="ap-h">Run history</h3>
           {!history.length && <p className="ap-empty">No finished runs yet.</p>}
@@ -249,6 +253,7 @@ export function AutopilotSettings({ open, onClose, workspaceId, autopilots, clis
                 </div>
                 {run.summary && <p className="ap-run-summary">{run.summary}</p>}
                 {run.end_detail && run.end_reason !== "completed" && <small className="ap-run-detail">{run.end_detail}</small>}
+                <RunActions workspaceId={workspaceId} agent={agent} startedMs={run.started_ms} />
               </li>
             ))}
           </ul>

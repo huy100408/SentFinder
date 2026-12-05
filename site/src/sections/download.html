@@ -10,10 +10,10 @@
     <div class="download-head">
       <p class="sf-eyebrow">Download</p>
       <h2 id="download-title" class="download-title sf-display" aria-label="Get SentFinder"><span class="download-line">Get</span><span class="download-line download-line--grad">SentFinder</span></h2>
-      <p class="sf-lead download-lead">Free and open source for macOS and Windows. Run one command, or grab the installer.</p>
+      <p class="sf-lead download-lead">Install SentFinder on macOS or Windows. For iPhone requirements and sideloading, choose the iPhone tab.</p>
       <div class="download-meta">
-        <span class="sf-chip download-ver" hidden><span class="dot"></span><span data-ver>Latest</span></span>
-        <p class="download-notice" role="status" hidden>The first release is being published: grab it from <a data-href="releases" target="_blank" rel="noopener">GitHub Releases</a> or <a data-href="repo" target="_blank" rel="noopener">build from source</a>.</p>
+        <span class="sf-chip download-ver" hidden><span class="dot"></span>Latest stable: <span data-ver></span></span>
+        <p class="download-notice" hidden><span role="status">Direct downloads could not be verified.</span> Check <a href="https://github.com/huy100408/SentFinder/releases">GitHub Releases</a>.</p>
       </div>
     </div>
 
@@ -27,6 +27,10 @@
       <button type="button" role="tab" id="download-tab-win" aria-controls="download-panel-win" aria-selected="false" tabindex="-1" data-plat="win">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M2.5 5.1l8.3-1.15v7.5H2.5zM11.9 3.8L21.5 2.5v8.95h-9.6zM2.5 12.55h8.3v7.5l-8.3-1.15zM11.9 12.55h9.6v8.95l-9.6-1.3z"/></svg>
         <span>Windows</span>
+      </button>
+      <button type="button" role="tab" id="download-tab-ios" aria-controls="download-panel-ios" aria-selected="false" tabindex="-1" data-plat="ios">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+        <span>iPhone</span>
       </button>
     </div>
 
@@ -49,7 +53,7 @@
           <article class="download-way download-way--file">
             <header class="download-way__head"><span class="download-num" aria-hidden="true">2</span><h3 class="sf-h3">Or download the installer</h3></header>
             <p class="download-way__sub">The desktop app as a standard macOS disk image.</p>
-            <a class="download-file" data-href="dmg" data-asset="SentFinder-macos-universal.dmg" data-magnetic>
+            <a class="download-file" href="https://github.com/huy100408/SentFinder/releases" data-asset="SentFinder-macos-universal.dmg" data-magnetic>
               <span class="download-file__halo" aria-hidden="true"><i class="download-file__spin"></i></span>
               <span class="download-file__ring" aria-hidden="true"><i class="download-file__spin"></i></span>
               <span class="download-file__body">
@@ -58,16 +62,15 @@
                   <svg class="download-ico__glyph" viewBox="0 0 24 24"><g class="download-ico__arrow"><path d="M12 3.5v11"/><path d="M7.2 10.2l4.8 4.8 4.8-4.8"/></g><path class="download-ico__tray" d="M4.5 17.5v1.2a1.8 1.8 0 001.8 1.8h11.4a1.8 1.8 0 001.8-1.8v-1.2"/><path class="download-ico__check" pathLength="100" d="M6.8 12.4l3.6 3.6 6.8-7.2"/></svg>
                 </span>
                 <span class="download-file__text">
-                  <span class="download-file__label">Download for macOS<span class="download-size"></span></span>
+                  <span class="download-file__label"><span data-asset-label="Download for macOS">Browse GitHub Releases</span><span class="download-size"></span></span>
                   <span class="download-file__name">SentFinder-macos-universal.dmg</span>
                   <span class="download-file__meta">Universal · Apple Silicon + Intel · macOS 11+</span>
                 </span>
               </span>
             </a>
             <p class="download-also">
-              <span>Also available for Windows:</span>
-              <a class="download-also__file" data-href="exe" data-asset="SentFinder-windows-x64-setup.exe">SentFinder-windows-x64-setup.exe<span class="download-size"></span></a>
               <button type="button" class="download-swap" data-plat-switch="win">Show Windows steps <span aria-hidden="true">→</span></button>
+              <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>
             </p>
           </article>
         </div>
@@ -91,7 +94,7 @@
           <article class="download-way download-way--file">
             <header class="download-way__head"><span class="download-num" aria-hidden="true">2</span><h3 class="sf-h3">Or download the installer</h3></header>
             <p class="download-way__sub">A per-user setup program. No administrator needed.</p>
-            <a class="download-file" data-href="exe" data-asset="SentFinder-windows-x64-setup.exe" data-magnetic>
+            <a class="download-file" href="https://github.com/huy100408/SentFinder/releases" data-asset="SentFinder-windows-x64-setup.exe" data-magnetic>
               <span class="download-file__halo" aria-hidden="true"><i class="download-file__spin"></i></span>
               <span class="download-file__ring" aria-hidden="true"><i class="download-file__spin"></i></span>
               <span class="download-file__body">
@@ -100,16 +103,63 @@
                   <svg class="download-ico__glyph" viewBox="0 0 24 24"><g class="download-ico__arrow"><path d="M12 3.5v11"/><path d="M7.2 10.2l4.8 4.8 4.8-4.8"/></g><path class="download-ico__tray" d="M4.5 17.5v1.2a1.8 1.8 0 001.8 1.8h11.4a1.8 1.8 0 001.8-1.8v-1.2"/><path class="download-ico__check" pathLength="100" d="M6.8 12.4l3.6 3.6 6.8-7.2"/></svg>
                 </span>
                 <span class="download-file__text">
-                  <span class="download-file__label">Download for Windows<span class="download-size"></span></span>
+                  <span class="download-file__label"><span data-asset-label="Download for Windows">Browse GitHub Releases</span><span class="download-size"></span></span>
                   <span class="download-file__name">SentFinder-windows-x64-setup.exe</span>
                   <span class="download-file__meta">Windows 10/11 · x64 · no admin needed</span>
                 </span>
               </span>
             </a>
             <p class="download-also">
-              <span>Also available for macOS:</span>
-              <a class="download-also__file" data-href="dmg" data-asset="SentFinder-macos-universal.dmg">SentFinder-macos-universal.dmg<span class="download-size"></span></a>
               <button type="button" class="download-swap" data-plat-switch="mac">Show macOS steps <span aria-hidden="true">→</span></button>
+              <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>
+            </p>
+          </article>
+        </div>
+      </div>
+
+      <!-- ============ iPhone ============ -->
+      <div class="download-panel" id="download-panel-ios" role="tabpanel" aria-labelledby="download-tab-ios" data-plat="ios" aria-hidden="true">
+        <div class="download-grid">
+          <article class="download-way download-way--cmd">
+            <header class="download-way__head"><span class="download-num" aria-hidden="true">1</span><h3 class="sf-h3">Sideload it</h3><span class="download-badge">Not on the App Store</span></header>
+            <p class="download-way__sub">The companion is distributed as an unsigned <strong>.ipa</strong> when available. You sign it with your own Apple ID using a sideloading tool.</p>
+            <ol class="download-steps">
+              <li>Download the <code>.ipa</code> once it's published.</li>
+              <li>Install it with <a href="https://altstore.io" target="_blank" rel="noopener">AltStore</a>, <a href="https://sidestore.io" target="_blank" rel="noopener">SideStore</a> or <a href="https://sideloadly.io" target="_blank" rel="noopener">Sideloadly</a>, using your Apple ID.</li>
+              <li>On iOS 16 or later, turn on <strong>Developer Mode</strong> (Settings → Privacy &amp; Security). If iOS asks, trust your Apple ID under Settings → General → VPN &amp; Device Management.</li>
+              <li><strong>Free Apple ID: re-sign every 7 days</strong>, or the app stops opening.</li>
+              <li>In the desktop app, show the join QR or code, then scan or type it on the phone.</li>
+            </ol>
+            <ul class="download-checks">
+              <li>Joins as its own device</li>
+              <li>Feed, activity, approvals, stats</li>
+              <li>No agents run on the phone</li>
+              <li>Local notifications, no push</li>
+            </ul>
+          </article>
+
+          <article class="download-way download-way--file">
+            <header class="download-way__head"><span class="download-num" aria-hidden="true">2</span><h3 class="sf-h3">iPhone package</h3></header>
+            <p class="download-way__sub" data-ios-status role="status">A direct link appears here once the IPA is available in a stable GitHub release.</p>
+            <a class="download-file" href="https://github.com/huy100408/SentFinder/releases" data-asset="SentFinder-ios-unsigned.ipa" data-magnetic>
+              <span class="download-file__halo" aria-hidden="true"><i class="download-file__spin"></i></span>
+              <span class="download-file__ring" aria-hidden="true"><i class="download-file__spin"></i></span>
+              <span class="download-file__body">
+                <span class="download-ico" aria-hidden="true">
+                  <svg class="download-ico__ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" pathLength="100"/></svg>
+                  <svg class="download-ico__glyph" viewBox="0 0 24 24"><g class="download-ico__arrow"><path d="M12 3.5v11"/><path d="M7.2 10.2l4.8 4.8 4.8-4.8"/></g><path class="download-ico__tray" d="M4.5 17.5v1.2a1.8 1.8 0 001.8 1.8h11.4a1.8 1.8 0 001.8-1.8v-1.2"/><path class="download-ico__check" pathLength="100" d="M6.8 12.4l3.6 3.6 6.8-7.2"/></svg>
+                </span>
+                <span class="download-file__text">
+                  <span class="download-file__label"><span data-asset-label="Download for iPhone">Check GitHub Releases</span><span class="download-size"></span></span>
+                  <span class="download-file__name">SentFinder-ios-unsigned.ipa</span>
+                  <span class="download-file__meta">Unsigned · iOS 15+ · sideload only</span>
+                </span>
+              </span>
+            </a>
+            <p class="download-also">
+              <a class="download-link" href="#iphone-sideload">Sideloading guide</a>
+              <button type="button" class="download-swap" data-plat-switch="mac">Show macOS steps <span aria-hidden="true">→</span></button>
+              <button type="button" class="download-swap" data-plat-switch="win">Show Windows steps <span aria-hidden="true">→</span></button>
             </p>
           </article>
         </div>
@@ -122,14 +172,14 @@
         <h3 class="sf-h3">CLI only</h3>
         <p>Just the <code>sentfinder</code> binary, for servers and headless machines.</p>
       </div>
-      <div class="download-cli__files">
-        <a class="sf-btn download-cli__btn" data-href="cliMacArm" data-asset="sentfinder-macos-arm64"><span class="download-cli__name">sentfinder-macos-arm64</span><span class="download-size"></span></a>
-        <a class="sf-btn download-cli__btn" data-href="cliMacX64" data-asset="sentfinder-macos-x64"><span class="download-cli__name">sentfinder-macos-x64</span><span class="download-size"></span></a>
-        <a class="sf-btn download-cli__btn" data-href="cliWin" data-asset="sentfinder-windows-x64.exe"><span class="download-cli__name">sentfinder-windows-x64.exe</span><span class="download-size"></span></a>
+      <div class="download-cli__files" hidden>
+        <a class="sf-btn download-cli__btn" data-asset="sentfinder-macos-arm64" hidden><span class="download-cli__name">sentfinder-macos-arm64</span><span class="download-size"></span></a>
+        <a class="sf-btn download-cli__btn" data-asset="sentfinder-macos-x64" hidden><span class="download-cli__name">sentfinder-macos-x64</span><span class="download-size"></span></a>
+        <a class="sf-btn download-cli__btn" data-asset="sentfinder-windows-x64.exe" hidden><span class="download-cli__name">sentfinder-windows-x64.exe</span><span class="download-size"></span></a>
       </div>
       <p class="download-cli__foot">
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 8-7 9.5-4.1-1.5-7-5.2-7-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.2-4.4"/></svg>Every file ships with a <code>.sha256</code></span>
-        <a class="download-link" data-href="releases" target="_blank" rel="noopener">All releases on GitHub <span aria-hidden="true">↗</span></a>
+        <a class="download-link" href="https://github.com/huy100408/SentFinder/releases">All releases on GitHub <span aria-hidden="true">↗</span></a>
       </p>
     </div>
 
