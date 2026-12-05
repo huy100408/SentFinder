@@ -1,0 +1,100 @@
+/* ===== requirements ===== */
+.requirements { overflow: clip; background: linear-gradient(180deg, var(--bg) 0%, #eaf3ff 55%, var(--bg) 100%); }
+.requirements-head { max-width: 760px; margin-bottom: clamp(48px, 7vw, 96px); }
+.requirements-title { margin-bottom: 22px; }
+
+/* ---------- asymmetric platform stage ---------- */
+.requirements-stage { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: clamp(20px, 3vw, 48px); align-items: start; }
+.requirements-slot { position: relative; perspective: 1100px; }
+.requirements-slot--mac { grid-column: 1 / 8; }
+.requirements-slot--win { grid-column: 8 / 13; margin-top: clamp(80px, 11vw, 168px); }
+
+.requirements-num {
+  position: absolute; z-index: 0; top: -0.62em; font: 800 clamp(120px, 17vw, 260px)/0.8 var(--font-display); letter-spacing: -0.06em;
+  color: transparent; -webkit-text-stroke: 2px rgba(10, 132, 255, 0.34); pointer-events: none; user-select: none; will-change: transform;
+}
+.requirements-slot--mac .requirements-num { right: -0.04em; }
+.requirements-slot--win .requirements-num { left: -0.02em; }
+
+.requirements-panel {
+  position: relative; z-index: 1; padding: clamp(28px, 3.4vw, 48px); border-radius: var(--r-xl);
+  transform-style: preserve-3d; will-change: transform;
+}
+.requirements-panel--mac { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-2); }
+.requirements-panel--win {
+  color: #fff; background: radial-gradient(120% 90% at 100% 0%, #3aa0ff 0%, transparent 55%), linear-gradient(160deg, #0a84ff 0%, #0752bd 100%);
+  box-shadow: 0 2px 6px rgba(11, 27, 51, 0.1), 0 34px 70px -18px rgba(10, 80, 190, 0.55);
+}
+.requirements-panel__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: clamp(28px, 4vw, 56px); }
+.requirements-glyph { width: clamp(52px, 5vw, 72px); height: auto; color: var(--ink); transform: translateZ(40px); }
+.requirements-panel--win .requirements-glyph { color: #fff; }
+.requirements-kicker { margin: 0; font: 600 12px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.requirements-panel--win .requirements-kicker { color: rgba(255, 255, 255, 0.72); }
+.requirements-name { font: 800 clamp(40px, 5.4vw, 80px)/0.95 var(--font-display); letter-spacing: -0.045em; margin: 0 0 clamp(22px, 3vw, 36px); transform: translateZ(28px); }
+
+.requirements-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; transform: translateZ(14px); }
+.requirements-item { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); font-size: clamp(17px, 1.5vw, 20px); line-height: 1.35; }
+.requirements-panel--win .requirements-item { border-top-color: rgba(255, 255, 255, 0.22); }
+.requirements-item strong { font-weight: 650; letter-spacing: -0.01em; }
+.requirements-tick { flex: none; width: 30px; height: 30px; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.requirements-panel--win .requirements-tick { stroke: #fff; }
+.requirements-tick__ring { opacity: 0.35; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.requirements-tick__mark { stroke-width: 2.8; stroke-dasharray: 1; stroke-dashoffset: 0; }
+
+.requirements-code { font: 500 0.82em/1 var(--font-mono); padding: 0.28em 0.55em; border-radius: 8px; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; }
+.requirements-panel--win .requirements-code { background: rgba(255, 255, 255, 0.18); color: #fff; }
+
+/* pre-JS (sf-js) hidden states; reduced motion keeps final states */
+.sf-js .requirements-item { opacity: 0; }
+.sf-js .requirements-tick__ring, .sf-js .requirements-tick__mark { stroke-dashoffset: 1; }
+.sf-js .requirements-wire__line { stroke-dashoffset: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .sf-js .requirements-item { opacity: 1; }
+  .sf-js .requirements-tick__ring, .sf-js .requirements-tick__mark, .sf-js .requirements-wire__line { stroke-dashoffset: 0; }
+}
+
+/* ---------- slim row ---------- */
+.requirements-row { display: grid; grid-template-columns: 0.85fr 1.7fr 1fr; gap: clamp(28px, 4vw, 64px); margin-top: clamp(64px, 9vw, 130px); }
+.requirements-cell { border-top: 2px solid var(--ink); padding-top: 18px; min-width: 0; }
+.requirements-tag { margin: 0 0 14px; font: 600 12px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.requirements-cell__h { font: 700 clamp(22px, 2.1vw, 30px)/1.1 var(--font-display); letter-spacing: -0.03em; margin: 0 0 18px; }
+.requirements-pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.requirements-pills .sf-chip { padding: 10px 16px; font-size: 15px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-2); }
+.requirements-net { margin: 0; display: grid; gap: 14px; }
+.requirements-net > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.requirements-net dt { font: 650 15px/1.4 var(--font-body); color: var(--ink); }
+.requirements-net dd { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
+.requirements-net .requirements-code { font-size: 0.85em; }
+.requirements-src { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 20px; }
+.requirements-src .requirements-code { font-size: 17px; padding: 0.4em 0.7em; }
+.requirements-plus { font: 600 20px/1 var(--font-display); color: var(--muted); }
+
+/* ---------- connector + CTA ---------- */
+.requirements-end { display: flex; flex-direction: column; align-items: center; margin-top: clamp(56px, 8vw, 110px); }
+.requirements-wire { width: 4px; height: clamp(110px, 16vh, 180px); overflow: visible; }
+.requirements-wire line { fill: none; stroke-linecap: round; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.requirements-wire__rail { stroke: var(--line-2); }
+.requirements-wire__line { stroke: var(--accent); stroke-dasharray: 1; stroke-dashoffset: 0; }
+.requirements-go { margin-top: -2px; }
+.requirements-go span { display: inline-block; transition: transform 0.4s var(--ease-out); }
+.requirements-go:hover span { transform: translateY(4px); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 960px) {
+  .requirements-row { grid-template-columns: 1fr 1fr; }
+  .requirements-cell--net { grid-column: 1 / -1; order: 3; }
+}
+@media (max-width: 760px) {
+  .requirements-stage { display: flex; flex-direction: column; gap: 56px; }
+  .requirements-slot--win { margin-top: 0; }
+  .requirements-slot { perspective: none; }
+  .requirements-num { font-size: clamp(110px, 38vw, 170px); top: -0.58em; -webkit-text-stroke-width: 1.5px; }
+  .requirements-slot--mac .requirements-num { right: 4px; }
+  .requirements-slot--win .requirements-num { left: auto; right: 4px; }
+  .requirements-head { margin-bottom: 72px; }
+  .requirements-row { grid-template-columns: 1fr; gap: 36px; }
+  .requirements-cell--net { order: 0; grid-column: auto; }
+  .requirements-net > div { grid-template-columns: 1fr; gap: 2px; }
+  .requirements-go { white-space: normal; text-align: center; padding-block: 12px; }
+  .requirements-glyph, .requirements-name, .requirements-list { transform: none; }
+}

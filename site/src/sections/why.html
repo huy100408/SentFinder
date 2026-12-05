@@ -1,0 +1,164 @@
+<section id="why" class="sf-section sf-night why" aria-labelledby="why-h">
+  <svg class="why-defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="why-i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 19h20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="why-i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 018 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="why-i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12h9M18 12v3M15 12v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="why-i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+  </svg>
+  <div class="why-panel" aria-hidden="true"></div>
+  <div class="why-pin">
+    <h2 id="why-h" class="sf-sr">Why choose SentFinder</h2>
+    <nav class="why-steps" aria-label="Why SentFinder: jump to a point">
+      <button type="button" data-i="0" aria-label="No cloud, no accounts"><i></i><span>a</span></button>
+      <button type="button" data-i="1" aria-label="Encrypted, peer to peer"><i></i><span>b</span></button>
+      <button type="button" data-i="2" aria-label="Only .sentfinder syncs"><i></i><span>c</span></button>
+      <button type="button" data-i="3" aria-label="Bring the agents you already use"><i></i><span>d</span></button>
+      <button type="button" data-i="4" aria-label="Short handoffs save tokens"><i></i><span>e</span></button>
+      <button type="button" data-i="5" aria-label="Free, open source, MIT"><i></i><span>f</span></button>
+    </nav>
+    <div class="why-stage">
+
+      <!-- a: no cloud -->
+      <article class="why-scene" data-s="a" aria-labelledby="why-a-t">
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Why choose SentFinder</p>
+          <h3 class="why-title" id="why-a-t">No cloud. <span class="why-o">No accounts.</span></h3>
+          <div class="why-vis why-dots">
+            <canvas class="why-cv" aria-hidden="true"></canvas>
+            <span class="why-dev why-dev--l"><svg><use href="#why-i-laptop"/></svg>MacBook Air</span>
+            <span class="why-dev why-dev--r"><svg><use href="#why-i-laptop"/></svg>Studio PC</span>
+            <span class="why-gone sf-mono">cloud: not required</span>
+          </div>
+          <p class="why-cap">Your machines talk to each other directly. Nothing to sign up for, nothing to host.</p>
+        </div>
+      </article>
+
+      <!-- b: encrypted p2p -->
+      <article class="why-scene" data-s="b" aria-labelledby="why-b-t">
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Private by design</p>
+          <h3 class="why-title" id="why-b-t">Encrypted, <span class="why-o">peer to peer.</span></h3>
+          <div class="why-vis why-link">
+            <div class="why-card why-card--l"><svg><use href="#why-i-laptop"/></svg><b>MacBook Air</b><small>Hermes</small></div>
+            <div class="why-mid">
+              <div class="why-badges" aria-live="off">
+                <span class="why-badge" data-k="0"><i class="dot"></i>Direct LAN</span>
+                <span class="why-badge" data-k="1"><i class="dot"></i>Direct P2P</span>
+                <span class="why-badge" data-k="2"><i class="dot"></i>Relay</span>
+              </div>
+              <svg class="why-wire" viewBox="0 0 600 160" aria-hidden="true">
+                <path class="why-w-direct" d="M0 100H600" pathLength="1"/>
+                <path class="why-w-relay" id="why-relay-p" d="M0 100C140 100 170 28 300 28S460 100 600 100" pathLength="1"/>
+                <circle class="why-pkt why-pkt--d" r="6"><animateMotion dur="1.6s" repeatCount="indefinite" path="M0 100H600"/></circle>
+                <circle class="why-pkt why-pkt--d" r="6"><animateMotion dur="1.6s" begin="-0.8s" repeatCount="indefinite" path="M600 100H0"/></circle>
+                <circle class="why-pkt why-pkt--r" r="6"><animateMotion dur="2.4s" repeatCount="indefinite" path="M0 100C140 100 170 28 300 28S460 100 600 100"/></circle>
+              </svg>
+              <span class="why-lock"><svg><use href="#why-i-lock"/></svg></span>
+              <span class="why-relaynode sf-mono">free relay</span>
+            </div>
+            <div class="why-card why-card--r"><svg><use href="#why-i-laptop"/></svg><b>Studio PC</b><small>Claude Code</small></div>
+          </div>
+          <p class="why-cap why-cap--b"><span>QUIC TLS 1.3 end to end</span><span>HMAC-SHA256 membership</span><span>NAT hole-punching with a free relay fallback</span></p>
+        </div>
+      </article>
+
+      <!-- c: only .sentfinder syncs -->
+      <article class="why-scene" data-s="c" aria-labelledby="why-c-t">
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Scoped sync</p>
+          <h3 class="why-title" id="why-c-t">Only <span class="why-o">.sentfinder/</span> syncs.</h3>
+          <div class="why-vis why-tree">
+            <div class="why-pc why-pc--l">
+              <header class="sf-mono"><svg><use href="#why-i-laptop"/></svg>MacBook Air · my-project/</header>
+              <ul class="why-ft sf-mono">
+                <li class="why-f why-f--dim">src/</li>
+                <li class="why-f why-f--dim">node_modules/</li>
+                <li class="why-f why-f--dim">.env</li>
+                <li class="why-f why-f--dim">README.md</li>
+                <li class="why-f why-f--root">.sentfinder/
+                  <ul class="why-kids">
+                    <li class="why-sync">workspace.json</li>
+                    <li class="why-sync">feed.jsonl</li>
+                    <li class="why-sync">tasks/</li>
+                    <li class="why-sync">reports/</li>
+                    <li class="why-sync">attachments/</li>
+                    <li class="why-local"><svg><use href="#why-i-key"/></svg>local/ <em>never synced: device keys stay home</em></li>
+                  </ul>
+                </li>
+              </ul>
+            </div>
+            <div class="why-gap" aria-hidden="true"><svg viewBox="0 0 120 20" preserveAspectRatio="none"><path d="M0 10H112M104 3l8 7-8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="why-pc why-pc--r">
+              <header class="sf-mono"><svg><use href="#why-i-laptop"/></svg>Studio PC · my-project/</header>
+              <ul class="why-ft sf-mono">
+                <li class="why-f why-f--root">.sentfinder/
+                  <ul class="why-kids why-ghosts">
+                    <li class="why-sync">workspace.json</li>
+                    <li class="why-sync">feed.jsonl</li>
+                    <li class="why-sync">tasks/</li>
+                    <li class="why-sync">reports/</li>
+                    <li class="why-sync">attachments/</li>
+                  </ul>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p class="why-cap">The rest of your project folder never leaves the machine.</p>
+        </div>
+      </article>
+
+      <!-- d: agents + MCP -->
+      <article class="why-scene" data-s="d" aria-labelledby="why-d-t">
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Works with your agents</p>
+          <h3 class="why-title why-title--long" id="why-d-t">Bring the agents <span class="why-o">you already use.</span></h3>
+          <div class="why-vis why-mcp">
+            <svg class="why-mcp-lines" aria-hidden="true"></svg>
+            <ul class="why-agents">
+              <li class="why-pill">Hermes</li><li class="why-pill">Claude Code</li><li class="why-pill">Codex CLI</li>
+            </ul>
+            <div class="why-hub"><b>MCP</b><small>8 tools</small></div>
+            <ul class="why-tools sf-mono">
+              <li>list_agents</li><li>send_message</li><li>assign_task</li><li>complete_task_with_handoff</li>
+              <li>send_image</li><li>request_approval</li><li>trigger_pipeline</li><li>read_workspace_feed</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- e: short handoffs -->
+      <article class="why-scene" data-s="e" aria-labelledby="why-e-t">
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Fewer tokens</p>
+          <h3 class="why-title" id="why-e-t">Short handoffs <span class="why-o">save tokens.</span></h3>
+          <div class="why-vis why-log">
+            <div class="why-logwin sf-mono" aria-hidden="true"><div class="why-logrows"></div></div>
+            <div class="why-handoff sf-mono">
+              <header><span class="why-hdot"></span>handoff.md</header>
+              <p><b>Done</b> Sync fix merged on MacBook Air</p>
+              <p><b>Files</b> src/sync.rs</p>
+              <p><b>Next</b> Run the tests on Studio PC</p>
+            </div>
+          </div>
+          <p class="why-cap">The next agent reads one short report, not the whole session. Example content shown.</p>
+        </div>
+      </article>
+
+      <!-- f: free / OSS / MIT -->
+      <article class="why-scene why-scene--end" data-s="f" aria-labelledby="why-f-t">
+        <svg class="why-rings" viewBox="0 0 400 400" aria-hidden="true">
+          <circle cx="200" cy="200" r="190" pathLength="1"/><circle cx="200" cy="200" r="140" pathLength="1"/><circle cx="200" cy="200" r="90" pathLength="1"/>
+        </svg>
+        <div class="sf-container why-in">
+          <p class="sf-eyebrow why-eb">Open to everyone</p>
+          <h3 class="why-title why-title--xl" id="why-f-t">Free. Open source. <span class="why-o why-mit">MIT.</span></h3>
+          <div class="why-cta">
+            <a class="sf-btn sf-btn--primary sf-btn--lg" data-href="repo" data-magnetic target="_blank" rel="noopener"><svg viewBox="0 0 16 16"><use href="#why-i-gh"/></svg>View on GitHub</a>
+            <p>Read it, fork it, run it. Made by Brian Nguyen Thai Huy.</p>
+          </div>
+        </div>
+      </article>
+
+    </div>
+  </div>
+</section>
