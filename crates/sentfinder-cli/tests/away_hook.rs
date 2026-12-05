@@ -311,7 +311,13 @@ fn wait_request(root: &Path) -> GateRequest {
     let dir = root.join(".sentfinder/gates/v1/requests");
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
-        if let Some(Ok(e)) = std::fs::read_dir(&dir).ok().and_then(|mut d| d.next()) {
+        let entry = std::fs::read_dir(&dir).ok().and_then(|d| {
+            d.filter_map(Result::ok).find(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("gate_") && n.ends_with(".json")
+            })
+        });
+        if let Some(e) = entry {
             let id = e.file_name().to_string_lossy().trim_end_matches(".json").to_string();
             return OrchestrationStore::open(root, "ws").unwrap().read_request(&id).unwrap();
         }

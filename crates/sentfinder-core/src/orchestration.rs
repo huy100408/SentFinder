@@ -348,7 +348,19 @@ impl OrchestrationStore {
             .create(true)
             .truncate(false)
             .open(path)?;
-        lock.try_lock()?;
+        // Bounded wait: a concurrently forked child can briefly hold an inherited copy of this
+        // descriptor (fork-to-exec window), so retry WouldBlock for up to ~1 s, then fail closed.
+        let mut tries = 0;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if tries < 50 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(std::io::Error::from(e).into()),
+            }
+        }
         Ok(LocalGuard {
             store: self,
             _lock: lock,
