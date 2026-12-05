@@ -117,7 +117,7 @@ fn fake_cli(dir: &std::path::Path, name: &str, version: &str, log: &std::path::P
     {
         use std::os::unix::fs::PermissionsExt;
         let p = dir.join(name);
-        let body = format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '{version}'; exit 0; fi\necho \"$@\" >> '{}'\nexit 0\n", log.display());
+        let body = format!("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '{version}'; exit 0; fi\n{{ printf '%s ' \"$@\" | tr '\\n' ' '; echo; }} >> '{}'\nexit 0\n", log.display());
         std::fs::write(&p, body).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p.to_str().unwrap().to_owned()
