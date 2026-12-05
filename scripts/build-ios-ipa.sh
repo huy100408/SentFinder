@@ -20,6 +20,26 @@ PROVISIONING_PROFILE_SPECIFIER =
 EOF
 export XCODE_XCCONFIG_FILE="$TMPDIR_SF/sentfinder-unsigned.xcconfig"
 
+# Belt and braces: also turn signing off in the generated XcodeGen spec (automatic signing otherwise
+# fails with "requires a development team") and regenerate the Xcode project from it.
+python3 - <<'PY'
+import pathlib
+p = pathlib.Path("src-tauri/gen/apple/project.yml")
+s = p.read_text()
+marker = "        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true\n"
+extra = (
+    "        CODE_SIGN_STYLE: Manual\n"
+    "        CODE_SIGNING_ALLOWED: \"NO\"\n"
+    "        CODE_SIGNING_REQUIRED: \"NO\"\n"
+    "        CODE_SIGN_IDENTITY: \"\"\n"
+    "        DEVELOPMENT_TEAM: \"\"\n"
+)
+assert marker in s, "project.yml layout changed; update scripts/build-ios-ipa.sh"
+if "CODE_SIGNING_ALLOWED" not in s:
+    p.write_text(s.replace(marker, marker + extra, 1))
+PY
+( cd src-tauri/gen/apple && xcodegen generate --spec project.yml )
+
 # The CLI archives the app and then tries to export a signed IPA; without a certificate the export
 # step fails, which is expected. The unsigned .app inside the archive is what we package.
 set +e

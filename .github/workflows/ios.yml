@@ -47,7 +47,6 @@ jobs:
         run: |
           npx tauri ios init --ci
           ls -la src-tauri/gen/apple
-          cat src-tauri/gen/apple/project.yml
 
       - name: Build unsigned IPA
         shell: bash
@@ -62,6 +61,9 @@ jobs:
           grep -q 'Payload/SentFinder.app/Info.plist' ipa-listing.txt
           grep -Eq 'Payload/SentFinder.app/(SentFinder|sentfinder-app)$' ipa-listing.txt
           rm ipa-listing.txt
+          mkdir x && unzip -q SentFinder-ios-unsigned.ipa 'Payload/SentFinder.app/Info.plist' -d x
+          plutil -p x/Payload/SentFinder.app/Info.plist | grep -E 'CFBundle(Identifier|ShortVersionString|Executable)|NSLocalNetwork|NSCamera|MinimumOSVersion'
+          rm -rf x
 
       - uses: actions/upload-artifact@v4
         with:
