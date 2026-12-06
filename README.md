@@ -131,6 +131,18 @@ sentfinder digest ~/Crew                   # catch-up in the terminal
 
 [Setup guide](docs/guide.md) · [CLI reference](docs/guide.md#cli) · [Architecture](docs/architecture.md) · [iOS companion](docs/ios.md) · [Build from source](docs/guide.md#build-from-source)
 
+## MCP server
+
+`sentfinder mcp <dir> --agent <handle>` gives any MCP client 17 tools: messaging, task assignment and
+handoffs, approvals, pipelines, live activity and control of other agents, screens and schedules.
+Setup for Hermes, Claude Code and Codex is in the [guide](docs/guide.md#mcp).
+
+<a href="https://glama.ai/mcp/servers/huy100408/SentFinder"><img width="380" height="200" src="https://glama.ai/mcp/servers/huy100408/SentFinder/badges/card.svg" alt="SentFinder MCP server on Glama" /></a>
+
+On [Glama](https://glama.ai/mcp/servers/huy100408/SentFinder) you can browse the server's tools and
+quality score, and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before
+installing anything.
+
 ## Screenshots
 
 | Shared feed | Lil Finder | Approvals | Live screens |
