@@ -11,8 +11,11 @@ The published macOS and Windows binaries are **unsigned**.
 - The DMG's app is ad-hoc (linker-signed), with no Team ID:
   `Signature=adhoc`, `TeamIdentifier=not set`, and `spctl -a -vvv -t exec` reports
   `rejected / source=no usable signature`.
-- macOS therefore shows **"SentFinder is damaged and can't be opened. You should move it to the
-  Trash."** on an ordinary double-click. That message reads as malware to a first-time user.
+- macOS therefore shows **"SentFinder" Not Opened — Apple could not verify "SentFinder" is free of
+  malware that may harm your Mac**, with only *Done* and *Move to Trash* (verified on macOS 27.2
+  with a Chrome download). The way out, System Settings → Privacy & Security → **Open Anyway**,
+  is hidden two screens away. That message reads as malware to a first-time user. The
+  double-click `Install SentFinder` app has the same problem; it only removes the Terminal step.
 - Windows shows SmartScreen's **"Windows protected your PC"** blue screen.
 
 Right now the only path that works without friction is `curl … | bash` or `irm … | iex`, because

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Builds "Install SentFinder.app", a double-click wrapper around install-macos.sh,
+# and zips it for GitHub Releases.
+#
+# usage: scripts/build-macos-installer.sh [output-dir]      (default: release-assets)
+# env:   SF_INSTALL_COMMAND  override the command the app runs (used by tests)
+#
+# The app is ad-hoc signed, like the desktop build. Until releases are notarized,
+# a downloaded copy is blocked once and opened from System Settings → Privacy &
+# Security → Open Anyway. See docs/security/release-signing.md.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-release-assets}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$root/src-tauri/tauri.conf.json" | head -1)
+[[ -n $version ]] || { echo "error: could not read version from src-tauri/tauri.conf.json" >&2; exit 1; }
+cmd=${SF_INSTALL_COMMAND:-"curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash"}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app="$work/Install SentFinder.app"
+
+# Substitute the command, escaping it for an AppleScript string literal.
+esc=$(printf '%s' "$cmd" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+CMD="$esc" perl -pe 's/INSTALL_COMMAND/$ENV{CMD}/g' "$root/scripts/macos-installer/install.applescript" > "$work/install.applescript"
+grep -q INSTALL_COMMAND "$work/install.applescript" && { echo "error: command substitution failed" >&2; exit 1; }
+
+osacompile -o "$app" "$work/install.applescript"
+
+plist="$app/Contents/Info.plist"
+cp "$root/src-tauri/icons/icon.icns" "$app/Contents/Resources/applet.icns"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName Install SentFinder" "$plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Install SentFinder" "$plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string dev.sentfinder.installer" "$plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.sentfinder.installer" "$plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$plist"
+/usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$plist"
+
+# Editing the bundle invalidates osacompile's signature; re-sign ad hoc.
+codesign --force --deep --sign - "$app"
+codesign --verify --strict "$app"
+
+zip="$out/Install-SentFinder-macos.zip"
+rm -f "$zip"
+(cd "$work" && ditto -c -k --keepParent --sequesterRsrc "Install SentFinder.app" "$zip")
+echo "built $zip (v$version)"

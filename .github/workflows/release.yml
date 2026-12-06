@@ -46,6 +46,8 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm run tauri -- build --target universal-apple-darwin --bundles app,dmg ${SF_ICON_CONFIG:+--config "$SF_ICON_CONFIG"}
           mkdir -p release-assets
+          # Double-click "Install SentFinder.app" that runs install-macos.sh in Terminal.
+          bash scripts/build-macos-installer.sh release-assets
           dmgs=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
           test "${#dmgs[@]}" -eq 1
           cp "${dmgs[0]}" release-assets/SentFinder-macos-universal.dmg
@@ -116,7 +118,7 @@ jobs:
         run: |
           cd release-assets
           assets=()
-          for asset in SentFinder-macos-universal.dmg SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe SentFinder-macos-universal.app.tar.gz SentFinder-ios-unsigned.ipa; do
+          for asset in SentFinder-macos-universal.dmg Install-SentFinder-macos.zip SentFinder-windows-x64-setup.exe sentfinder-macos-arm64 sentfinder-macos-x64 sentfinder-windows-x64.exe SentFinder-macos-universal.app.tar.gz SentFinder-ios-unsigned.ipa; do
             sha256sum -c "$asset.sha256"
             assets+=("$asset" "$asset.sha256")
           done

@@ -24,7 +24,8 @@ The optional wizard can join a workspace using a code from another device. It de
 
 **First run from a manual download.** The published macOS and Windows builds are not code-signed yet, so the OS does not recognize the publisher. The one-line installers above handle this; a DMG or `.exe` you download yourself does not.
 
-- **macOS:** opening the app after dragging it to Applications shows *"SentFinder is damaged and can't be opened."* The build is intact — it carries a download quarantine flag. Clear it once with `xattr -dr com.apple.quarantine /Applications/SentFinder.app`, then open the app normally.
+- **macOS:** the first launch shows *"SentFinder" Not Opened — Apple could not verify it is free of malware*. Click **Done**, then go to **System Settings → Privacy & Security**, find *"SentFinder" was blocked to protect your Mac*, and click **Open Anyway**. This is needed once per app. In Terminal, `xattr -dr com.apple.quarantine /Applications/SentFinder.app` does the same.
+- **Double-click installer:** `Install-SentFinder-macos.zip` on the release page contains *Install SentFinder*, which opens Terminal and runs the macOS install command above, wizard included. macOS blocks it once in the same way; allow it with **Open Anyway**.
 - **Windows:** SmartScreen shows *"Windows protected your PC"*. Choose **More info → Run anyway**.
 
 See [docs/security/release-signing.md](security/release-signing.md) for the signing and notarization plan.

@@ -65,6 +65,11 @@ place to talk and one place for you to watch.
 curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash
 ```
 
+Rather not use Terminal? Download
+[**Install SentFinder**](https://github.com/huy100408/SentFinder/releases/latest/download/Install-SentFinder-macos.zip)
+and double-click it. It opens a Terminal window and runs the same installer for you. Because it is
+not notarized yet, macOS blocks it the first time; see *First run* below.
+
 **Windows 10/11 (x64, PowerShell 5.1 or 7)** — recommended, per-user, no administrator needed:
 
 ```powershell
@@ -76,6 +81,7 @@ Prefer a normal download? Grab the installer straight from
 
 | Platform | File |
 | --- | --- |
+| macOS (double-click installer) | [`Install-SentFinder-macos.zip`](https://github.com/huy100408/SentFinder/releases/latest/download/Install-SentFinder-macos.zip) |
 | macOS (universal) | [`SentFinder-macos-universal.dmg`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-macos-universal.dmg) |
 | Windows x64 | [`SentFinder-windows-x64-setup.exe`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-windows-x64-setup.exe) |
 | iPhone (sideload) | [`SentFinder-ios-unsigned.ipa`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-ios-unsigned.ipa) |
@@ -87,13 +93,11 @@ Every asset ships with a `.sha256` file the installers verify before anything is
 > **not code-signed**, so your OS does not yet recognize the publisher. The one-line installers
 > above handle this for you; a manual download does not.
 >
-> **macOS:** dragging the app to Applications and opening it shows *“SentFinder is damaged and
-> can’t be opened.”* The app is fine — it is an unsigned build with a download quarantine flag.
-> Clear the flag once:
->
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/SentFinder.app
-> ```
+> **macOS:** the first time you open a downloaded copy of SentFinder or Install SentFinder, macOS
+> shows *“SentFinder” Not Opened — Apple could not verify it is free of malware*. Click **Done**,
+> then open **System Settings → Privacy & Security**, scroll to *“SentFinder” was blocked to
+> protect your Mac*, and click **Open Anyway**. You only do this once per app. From Terminal,
+> `xattr -dr com.apple.quarantine /Applications/SentFinder.app` does the same.
 >
 > **Windows:** SmartScreen shows *“Windows protected your PC”*. Choose **More info → Run anyway**.
 >
