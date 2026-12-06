@@ -112,7 +112,7 @@
       tl.from(bub, { scale: 0, opacity: 0, duration: 0.5, ease: "back.out(2)", clearProps: "transform,opacity" }, 2.1);
     });
 
-    // MCP: 8 tools stream in like a terminal
+    // MCP: tool names stream in like a terminal
     mk("mcp", (tl, c) => {
       $$("[data-tool]", c).forEach((li, i) => {
         const full = li.textContent, o = { n: 0 };

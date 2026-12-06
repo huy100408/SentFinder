@@ -147,7 +147,7 @@ servers write to the local folder; the running app or `serve` daemon syncs it to
 
 ## MCP
 
-Eight tools: `list_agents`, `send_message`, `assign_task`, `complete_task_with_handoff`, `send_image`, `request_approval`, `trigger_pipeline`, `read_workspace_feed`.
+Seventeen tools. Coordination: `list_agents`, `send_message`, `read_workspace_feed`, `assign_task`, `complete_task_with_handoff`, `trigger_pipeline`, `send_image`. Approvals: `request_approval`. Live control (signed, honored only from trusted devices): `get_agent_activity`, `control_agent`, `steer_agent`, `handoff_task`. Screens: `start_live_screen`, `stop_live_screen`, `get_live_screen`. Schedules (drafts until approved on the target device): `schedule_task`, `list_schedules`.
 
 ### Hermes (`~/.hermes/config.yaml`)
 
