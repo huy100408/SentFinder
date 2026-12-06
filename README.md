@@ -70,6 +70,12 @@ Rather not use Terminal? Download
 and double-click it. It opens a Terminal window and runs the same installer for you. Because it is
 not notarized yet, macOS blocks it the first time; see *First run* below.
 
+With Homebrew (desktop app only, no first-run prompt):
+
+```bash
+brew install --cask huy100408/tap/sentfinder
+```
+
 **Windows 10/11 (x64, PowerShell 5.1 or 7)** — recommended, per-user, no administrator needed:
 
 ```powershell
