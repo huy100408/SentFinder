@@ -11,7 +11,6 @@ jobs:
       - uses: actions/checkout@v4
       # Workspace data holds the 128-bit `auth_token` that authenticates a device
       # to the workspace. Committing it publishes the credential permanently.
-      # See docs/security/workspace-token-exposure.md.
       - name: No workspace data or tokens in the tree
         run: |
           set -euo pipefail
