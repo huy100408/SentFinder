@@ -28,6 +28,27 @@ jobs:
           [ "$fail" -eq 0 ] || exit 1
           echo "OK: no workspace data or credentials in the tree."
 
+  docker-mcp:
+    # The Dockerfile is what MCP directories (Glama) use to start the server and list
+    # its tools. Build it and make sure tools/list answers over stdio.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t sentfinder-mcp .
+      - name: tools/list over stdio
+        run: |
+          set -euo pipefail
+          out=$(printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | timeout 30 docker run -i --rm sentfinder-mcp || true)
+          echo "$out" | jq -c 'select(.id == 2) | [.result.tools[].name]'
+          n=$(echo "$out" | jq -s '[.[] | select(.id == 2) | .result.tools[]] | length')
+          echo "tools: $n"
+          [ "$n" -ge 8 ]
+
   test:
     strategy:
       fail-fast: false

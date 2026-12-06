@@ -1,0 +1,12 @@
+.git
+target
+node_modules
+dist
+site
+docs
+coverage
+src-tauri/gen
+src-tauri/icons
+release-assets
+.sentfinder
+**/*.ipa
