@@ -135,11 +135,24 @@ jobs:
                "windows-x86_64": {url: $win_url, signature: $win_sig}}}' > latest.json
           jq -e '.platforms["windows-x86_64"].signature | length > 50' latest.json
           assets+=(latest.json SentFinder-macos-universal.app.tar.gz.sig SentFinder-windows-x64-setup.exe.sig)
+          # Release page notes: install table + this version's CHANGELOG section.
+          # (--generate-notes only produced a "Full Changelog" link.)
+          {
+            printf '%s\n\n' "**SentFinder links Hermes, Claude Code and Codex CLI across your computers into one crew.** Peer-to-peer and encrypted. No cloud, no account."
+            printf '%s\n' '## Install' ''
+            printf '%s\n' '- **macOS:** `curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash`, or double-click `Install-SentFinder-macos.zip`, or open `SentFinder-macos-universal.dmg`.'
+            printf '%s\n' '- **Windows:** `irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-windows.ps1 | iex`, or run `SentFinder-windows-x64-setup.exe`.'
+            printf '%s\n' '- **iPhone:** `SentFinder-ios-unsigned.ipa` (sideload, see docs/ios.md). **CLI only:** `sentfinder-*`.' ''
+            printf '%s\n\n' '> **First run:** builds are not code-signed yet. macOS blocks a downloaded app once: click **Done**, then **System Settings → Privacy & Security → Open Anyway**. Windows: SmartScreen → **More info → Run anyway**.'
+            printf '%s\n\n' "## What's new in $version"
+            printf '%s\n\n' "$notes"
+            printf '%s\n' "Full history: [CHANGELOG.md](https://github.com/${GH_REPO}/blob/main/CHANGELOG.md)"
+          } > release-notes.md
           if gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false
+            gh release edit "$RELEASE_TAG" --draft=false --notes-file release-notes.md
           else
-            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "SentFinder $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --title "SentFinder $RELEASE_TAG" --notes-file release-notes.md
           fi
           uploaded=$(gh release view "$RELEASE_TAG" --json isDraft,assets \
             --jq 'select(.isDraft == false) | .assets[].name')

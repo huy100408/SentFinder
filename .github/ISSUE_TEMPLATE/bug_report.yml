@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in SentFinder does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please leave out workspace tokens, `sf1:` join codes and QR codes: they are credentials.
+  - type: input
+    id: version
+    attributes:
+      label: SentFinder version
+      description: Settings → About, or `sentfinder --version`.
+      placeholder: v0.5.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options: [macOS (Apple Silicon), macOS (Intel), Windows, iPhone companion, CLI / headless]
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options: [One-command installer, Install SentFinder (double-click), DMG / setup.exe, Built from source]
+  - type: dropdown
+    id: agents
+    attributes:
+      label: Agents involved
+      multiple: true
+      options: [Hermes, Claude Code, Codex CLI, Other MCP client, None]
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a workspace on the Mac
+        2. Join from Windows with SF-…
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `.sentfinder/local/*.log`, with tokens removed.
+      render: text
