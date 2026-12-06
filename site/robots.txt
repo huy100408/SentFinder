@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://huy100408.github.io/SentFinder/sitemap.xml

@@ -31,7 +31,7 @@ jobs:
           node site/build.mjs
           node --check site/app.js
           mkdir -p _pages
-          cp -r site/index.html site/styles.css site/app.js site/assets site/vendor _pages/
+          cp -r site/index.html site/styles.css site/app.js site/sitemap.xml site/robots.txt site/assets site/vendor _pages/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _pages

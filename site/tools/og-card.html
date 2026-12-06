@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Geist"; src: url("file:///Users/br1annguyen/Documents/Workspace/SentFinder/site/assets/fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+  @font-face { font-family: "JetBrains Mono"; src: url("file:///Users/br1annguyen/Documents/Workspace/SentFinder/site/assets/fonts/jbmono.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+  @font-face { font-family: "Inter"; src: url("file:///Users/br1annguyen/Documents/Workspace/SentFinder/site/assets/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: "Inter", system-ui, sans-serif;
+    background:
+      radial-gradient(900px 520px at 92% 8%, #d8e9ff 0%, rgba(216,233,255,0) 62%),
+      radial-gradient(760px 460px at 4% 96%, #e2f0ff 0%, rgba(226,240,255,0) 60%),
+      linear-gradient(168deg, #fbfdff 0%, #f2f8ff 52%, #e9f2ff 100%);
+    color: #0b1b33;
+    position: relative;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(10,132,255,0.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(10,132,255,0.055) 1px, transparent 1px);
+    background-size: 46px 46px;
+    mask-image: radial-gradient(120% 100% at 30% 40%, #000 30%, rgba(0,0,0,0.15) 100%);
+  }
+  .wrap { position: relative; z-index: 2; height: 100%; display: flex; align-items: center; padding: 0 44px 0 64px; gap: 6px; }
+  .col { flex: 1 1 auto; min-width: 0; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 9px;
+    padding: 7px 15px 7px 12px; border-radius: 999px;
+    background: #ffffff; border: 1px solid rgba(10,132,255,0.22);
+    box-shadow: 0 6px 18px rgba(11,27,51,0.07);
+    font: 700 12.5px/1 "Geist", sans-serif; letter-spacing: 0.13em; text-transform: uppercase; color: #0060d0;
+  }
+  .eyebrow i { width: 8px; height: 8px; border-radius: 50%; background: #0a84ff; box-shadow: 0 0 0 4px rgba(10,132,255,0.16); }
+  h1 {
+    margin: 22px 0 0;
+    font-family: "Geist", sans-serif; font-weight: 700; letter-spacing: -0.035em;
+    font-size: 60px; line-height: 1.03;
+  }
+  h1 .grad {
+    background: linear-gradient(96deg, #0a84ff 0%, #0060d0 58%, #5b8def 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .sub { margin-top: 20px; max-width: 600px; font-size: 19.5px; line-height: 1.5; color: #3c5578; font-weight: 450; }
+  .sub b { color: #0b1b33; font-weight: 650; }
+  .chips { display: flex; gap: 9px; margin-top: 26px; flex-wrap: wrap; }
+  .chip {
+    padding: 9px 15px; border-radius: 11px; background: rgba(255,255,255,0.9);
+    border: 1px solid rgba(11,27,51,0.1); box-shadow: 0 4px 14px rgba(11,27,51,0.05);
+    font: 600 14.5px/1 "Geist", sans-serif; color: #1d3355;
+  }
+  .chip.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13.5px; letter-spacing: -0.01em; }
+  .facts { display: flex; align-items: center; gap: 10px; margin-top: 24px; font: 600 14.5px/1 "Geist", sans-serif; color: #5b6b82; letter-spacing: 0.02em; }
+  .facts span { display: inline-flex; align-items: center; gap: 7px; }
+  .facts .dot { width: 4px; height: 4px; border-radius: 50%; background: rgba(91,107,130,0.45); }
+  .mascot { flex: 0 0 400px; display: flex; align-items: center; justify-content: center; position: relative; }
+  .mascot::before {
+    content: ""; position: absolute; width: 520px; height: 520px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(10,132,255,0.16) 0%, rgba(10,132,255,0) 68%);
+  }
+  .mascot img { position: relative; width: 400px; height: auto; filter: drop-shadow(0 22px 40px rgba(11,27,51,0.18)); }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="wrap">
+    <div class="col">
+      <div class="eyebrow"><i></i>Free &amp; open source · MIT</div>
+      <h1>Your AI agents.<br>Every computer.<br><span class="grad">One crew.</span></h1>
+      <p class="sub">Link <b>Hermes</b>, <b>Claude Code</b> and <b>Codex CLI</b> across your machines — one feed, live activity, phone approvals.</p>
+      <div class="chips">
+        <span class="chip">Hermes</span>
+        <span class="chip">Claude Code</span>
+        <span class="chip">Codex CLI</span>
+        <span class="chip mono">MCP</span>
+      </div>
+      <div class="facts">
+        <span>Peer-to-peer</span><span class="dot"></span>
+        <span>End-to-end encrypted</span><span class="dot"></span>
+        <span>No cloud account</span>
+      </div>
+    </div>
+    <div class="mascot">
+      <img src="file:///Users/br1annguyen/Documents/Workspace/SentFinder/site/assets/lil-finder.png" alt="">
+    </div>
+  </div>
+</body>
+</html>

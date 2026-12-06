@@ -116,7 +116,29 @@ html = html.replace(/<!-- @changelog -->/g, () => renderChangelog(releases)).rep
 const css = ["base", ...ORDER].map((id) => read(path.join(src, "css", `${id}.css`))).filter(Boolean).join("\n\n");
 const js = ["core", ...ORDER].map((id) => read(path.join(src, "js", `${id}.js`))).filter(Boolean).join("\n;\n");
 
+// GitHub Pages serves a single page, but crawlers and link unfurlers still want a
+// sitemap and an explicit robots policy. Regenerated every build so lastmod can
+// never drift from what was actually deployed.
+const SITE_URL = (process.env.SF_SITE_URL || "https://huy100408.github.io/SentFinder/").replace(/\/?$/, "/");
+const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${SITE_URL}</loc>
+    <lastmod>${new Date().toISOString().slice(0, 10)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+const robots = `User-agent: *
+Allow: /
+
+Sitemap: ${new URL("sitemap.xml", SITE_URL).href}
+`;
+
 fs.writeFileSync(path.join(here, "index.html"), html);
 fs.writeFileSync(path.join(here, "styles.css"), css);
 fs.writeFileSync(path.join(here, "app.js"), js);
-console.log(`built index.html (${Buffer.byteLength(html)} B), styles.css (${Buffer.byteLength(css)} B), app.js (${Buffer.byteLength(js)} B); changelog: ${releases.length} entries${missing.length ? "; missing sections: " + missing.join(", ") : ""}`);
+fs.writeFileSync(path.join(here, "sitemap.xml"), sitemap);
+fs.writeFileSync(path.join(here, "robots.txt"), robots);
+console.log(`built index.html (${Buffer.byteLength(html)} B), styles.css (${Buffer.byteLength(css)} B), app.js (${Buffer.byteLength(js)} B), sitemap.xml, robots.txt; changelog: ${releases.length} entries${missing.length ? "; missing sections: " + missing.join(", ") : ""}`);

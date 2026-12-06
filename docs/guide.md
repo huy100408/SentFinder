@@ -20,7 +20,14 @@ The scripts verify SHA-256 checksums and install the desktop app and the `sentfi
 
 The optional wizard can join a workspace using a code from another device. It detects Hermes, Claude Code, and Codex, offers to start workspace sync (`serve`) and inbox-triggered agent runs (`autopilot`) at sign-in, and prints MCP setup commands without editing agent configs. Decline any prompt to skip it. To skip the wizard entirely, append `-s -- --no-wizard` after `bash` on macOS, or download the Windows script and run it with `-NoWizard`. Use `-DryRun` with the downloaded Windows script to check release asset availability without installing.
 
-**Manual download:** Published installers and CLI binaries will appear on [GitHub Releases](https://github.com/huy100408/SentFinder/releases). The macOS installer builds from source if there is no complete release for your Mac; use `bash -s -- --from-source` to request this explicitly. The source build may install Xcode Command Line Tools, Rust, and Node. Set `SENTFINDER_REF` to build a specific branch or tag. iOS packaging is skipped until signing is configured.
+**Manual download:** Installers and CLI binaries are on [GitHub Releases](https://github.com/huy100408/SentFinder/releases/latest). The macOS installer downloads the published DMG when a complete release exists, and builds from source when it does not; use `bash -s -- --from-source` to force a source build (it may install Xcode Command Line Tools, Rust, and Node). Set `SENTFINDER_REF` to build a specific branch or tag. iOS packaging is skipped until signing is configured.
+
+**First run from a manual download.** The published macOS and Windows builds are not code-signed yet, so the OS does not recognize the publisher. The one-line installers above handle this; a DMG or `.exe` you download yourself does not.
+
+- **macOS:** opening the app after dragging it to Applications shows *"SentFinder is damaged and can't be opened."* The build is intact — it carries a download quarantine flag. Clear it once with `xattr -dr com.apple.quarantine /Applications/SentFinder.app`, then open the app normally.
+- **Windows:** SmartScreen shows *"Windows protected your PC"*. Choose **More info → Run anyway**.
+
+See [docs/security/release-signing.md](security/release-signing.md) for the signing and notarization plan.
 
 **Uninstall:** Close the desktop app, then run the appropriate script. Workspace folders and their data are kept, and any MCP entries you added must be removed separately.
 

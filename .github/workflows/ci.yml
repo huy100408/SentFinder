@@ -5,6 +5,30 @@ on:
   pull_request:
 
 jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Workspace data holds the 128-bit `auth_token` that authenticates a device
+      # to the workspace. Committing it publishes the credential permanently.
+      # See docs/security/workspace-token-exposure.md.
+      - name: No workspace data or tokens in the tree
+        run: |
+          set -euo pipefail
+          fail=0
+          if git ls-files -- .sentfinder/ | grep -q .; then
+            echo "::error::.sentfinder/ is tracked. It holds a live auth_token and must never be committed."
+            git ls-files -- .sentfinder/
+            fail=1
+          fi
+          if git grep -nIE '"auth_token"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{32}"' \
+               -- ':!docs/examples/**' ':!docs/security/**' ':!**/tests/**' ':!**/*test*'; then
+            echo "::error::A literal 32-hex auth_token appears in a tracked file. Generate it at runtime instead."
+            fail=1
+          fi
+          [ "$fail" -eq 0 ] || exit 1
+          echo "OK: no workspace data or credentials in the tree."
+
   test:
     strategy:
       fail-fast: false

@@ -19,6 +19,13 @@ src-tauri/gen/
 # iOS packages
 *.ipa
 
+# SentFinder workspace data. NEVER commit this: workspace.json holds the
+# 128-bit `auth_token` that authenticates a device to the workspace, and
+# feed.jsonl/tasks/reports hold real work. `.sentfinder/` inside this repo is
+# only ever a dogfooding workspace — see docs/examples/workspace.example.json
+# for the shape. CI enforces this in the `secret-scan` job.
+.sentfinder/
+
 # Per-device secrets and sync cursors (never synced)
 .sentfinder/local/
 

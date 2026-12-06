@@ -4,16 +4,56 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SentFinder: one crew for AI agents on every computer</title>
-  <meta name="description" content="SentFinder links AI coding agents (Hermes, Claude Code, Codex CLI) on different computers into one crew: a shared feed, tasks, approvals and live screens over encrypted peer-to-peer. Free and open source for macOS and Windows, with a sideloadable iPhone companion, with phone approvals and Away mode in v0.5.0.">
+  <meta name="description" content="Link Claude Code, Codex CLI and Hermes across your Macs, PCs and iPhone into one crew: a shared feed, task handoffs, live activity and approvals you can answer from your phone. Encrypted peer-to-peer, no cloud account. Free and open source (MIT) for macOS and Windows.">
+  <meta name="keywords" content="Claude Code, Codex CLI, Hermes agent, MCP, multi-agent, AI coding agents, peer-to-peer, self-hosted, no cloud, Tauri, iroh, QUIC, macOS, Windows">
+  <link rel="canonical" href="https://huy100408.github.io/SentFinder/">
+
+  <!-- Open Graph. Absolute URLs are required: a relative og:image produces no
+       card at all on X, Slack, Discord and LinkedIn. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SentFinder">
+  <meta property="og:url" content="https://huy100408.github.io/SentFinder/">
   <meta property="og:title" content="SentFinder: one crew for AI agents on every computer">
-  <meta property="og:description" content="A shared feed, live activity, Lil Finder and approvals for agents across your machines. Peer-to-peer, no cloud account. Free and MIT.">
-  <meta property="og:image" content="assets/tour-poster.jpg">
+  <meta property="og:description" content="Claude Code on your laptop, Codex on the build server, Hermes on your Mac — one feed, one task queue, live activity and phone approvals. Encrypted peer-to-peer, no cloud account. Free and MIT.">
+  <meta property="og:image" content="https://huy100408.github.io/SentFinder/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="SentFinder — your AI agents, every computer, one crew.">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SentFinder: one crew for AI agents on every computer">
+  <meta name="twitter:description" content="Claude Code on your laptop, Codex on the build server, Hermes on your Mac — one feed, live activity and phone approvals. Encrypted P2P, no cloud account. Free and MIT.">
+  <meta name="twitter:image" content="https://huy100408.github.io/SentFinder/assets/og-card.png">
+
   <meta name="theme-color" content="#f4f9ff">
   <link rel="icon" type="image/png" href="assets/lil-finder.png">
   <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/lenis.css">
   <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SentFinder",
+    "alternateName": "SentFinder Crew",
+    "applicationCategory": "DeveloperApplication",
+    "applicationSubCategory": "AI agent orchestration",
+    "operatingSystem": "macOS 11+, Windows 10/11, iOS 15+",
+    "description": "SentFinder links Claude Code, Codex CLI and Hermes agents on different computers into one crew: a shared feed, task handoffs, live activity, isolated task worktrees and human-in-the-loop approvals, over encrypted peer-to-peer connections with no cloud account.",
+    "url": "https://huy100408.github.io/SentFinder/",
+    "codeRepository": "https://github.com/huy100408/SentFinder",
+    "downloadUrl": "https://github.com/huy100408/SentFinder/releases/latest",
+    "softwareVersion": "0.5.0",
+    "releaseNotes": "https://github.com/huy100408/SentFinder/blob/main/CHANGELOG.md",
+    "license": "https://opensource.org/license/mit",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "author": { "@type": "Person", "name": "Brian Nguyen Thai Huy" },
+    "keywords": "Claude Code, Codex CLI, Hermes, MCP, multi-agent, peer-to-peer, self-hosted"
+  }
+  </script>
 </head>
 <body>
   <div class="sf-progress" aria-hidden="true"></div>
@@ -973,6 +1013,7 @@
                 </span>
               </span>
             </a>
+            <p class="download-note"><strong>First run:</strong> this build is not notarized yet, so macOS may report that SentFinder “is damaged and can’t be opened”. The app is fine — it carries a download quarantine flag. Clear it once and it opens normally: <code>xattr -dr com.apple.quarantine /Applications/SentFinder.app</code>. The one-command install above does this for you.</p>
             <p class="download-also">
               <button type="button" class="download-swap" data-plat-switch="win">Show Windows steps <span aria-hidden="true">→</span></button>
               <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>
@@ -1014,6 +1055,7 @@
                 </span>
               </span>
             </a>
+            <p class="download-note"><strong>First run:</strong> this build is not code-signed yet, so SmartScreen may show “Windows protected your PC”. Choose <strong>More info → Run anyway</strong>. With Windows 11 Smart App Control enabled, unsigned apps are blocked outright — that needs code signing, which is next on the roadmap.</p>
             <p class="download-also">
               <button type="button" class="download-swap" data-plat-switch="mac">Show macOS steps <span aria-hidden="true">→</span></button>
               <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>

@@ -68,6 +68,7 @@
                 </span>
               </span>
             </a>
+            <p class="download-note"><strong>First run:</strong> this build is not notarized yet, so macOS may report that SentFinder “is damaged and can’t be opened”. The app is fine — it carries a download quarantine flag. Clear it once and it opens normally: <code>xattr -dr com.apple.quarantine /Applications/SentFinder.app</code>. The one-command install above does this for you.</p>
             <p class="download-also">
               <button type="button" class="download-swap" data-plat-switch="win">Show Windows steps <span aria-hidden="true">→</span></button>
               <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>
@@ -109,6 +110,7 @@
                 </span>
               </span>
             </a>
+            <p class="download-note"><strong>First run:</strong> this build is not code-signed yet, so SmartScreen may show “Windows protected your PC”. Choose <strong>More info → Run anyway</strong>. With Windows 11 Smart App Control enabled, unsigned apps are blocked outright — that needs code signing, which is next on the roadmap.</p>
             <p class="download-also">
               <button type="button" class="download-swap" data-plat-switch="mac">Show macOS steps <span aria-hidden="true">→</span></button>
               <button type="button" class="download-swap" data-plat-switch="ios">Show iPhone steps <span aria-hidden="true">→</span></button>

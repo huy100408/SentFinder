@@ -150,6 +150,12 @@
 
 .download-also { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 18px 0 0; font-size: 14px; color: var(--muted); }
 
+/* First-run warning for unsigned direct downloads. Keep in step with the
+   signing roadmap: this block is deleted once the DMG is notarized. */
+.download-note { margin: 16px 0 0; padding: 12px 15px; border: 1px solid var(--line-2); border-left: 3px solid var(--warn); border-radius: 12px; background: rgba(255, 159, 10, 0.07); color: var(--ink-2); font-size: 14px; line-height: 1.6; }
+.download-note strong { color: var(--ink); font-weight: 650; }
+.download-note code { font: 600 0.92em var(--font-mono); padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-ink); overflow-wrap: anywhere; }
+
 .download-swap { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ink); font: 650 14px/1 var(--font-body); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 5px; transition: color 0.2s; }
 .download-swap:hover { color: var(--accent); text-decoration-color: currentColor; }
 

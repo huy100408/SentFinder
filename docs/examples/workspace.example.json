@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "00000000-0000-4000-8000-000000000000",
+  "name": "My Crew",
+  "created_at": 1796391899500,
+  "host_device_id": "0000000000000000000000000000000000000000000000000000000000000000",
+  "auth_token": "REPLACE_WITH_YOUR_OWN_WORKSPACE_TOKEN",
+  "lan_code": "SF-0000",
+  "devices": [
+    {
+      "id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "name": "MacBook Air",
+      "platform": "macos",
+      "connection": "local",
+      "ping_ms": 0,
+      "last_seen_timestamp": 1796391983522,
+      "is_host": true
+    }
+  ],
+  "agents": [],
+  "security": {
+    "safety_gate": true,
+    "approval_timeout_secs": 600,
+    "quick_routing": true
+  }
+}
