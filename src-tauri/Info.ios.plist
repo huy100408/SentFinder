@@ -13,5 +13,9 @@
   <string>SentFinder scans the QR code on your computer to join a workspace.</string>
   <key>UIRequiresFullScreen</key>
   <false/>
+  <!-- Export compliance (owner's declaration): standard TLS 1.3/QUIC + Ed25519 only, mass-market
+       exemption. Stops App Store Connect asking on every upload. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
 </dict>
 </plist>
