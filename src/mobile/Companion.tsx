@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { applyTheme, loadTheme, toggleTheme, type ThemeName } from "../lib/theme";
 import type { ApprovalRequest, WorkspaceSummary } from "../lib/types";
+import { About } from "./About";
 import { ActionConfirmation } from "./ActionConfirmation";
 import { Activity } from "./Activity";
 import { JoinForm } from "./JoinForm";
@@ -197,6 +198,7 @@ export function Companion() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Feed");
   const [joining, setJoining] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [about, setAbout] = useState(false);
   const [theme, setTheme] = useState<ThemeName>(loadTheme);
   useEffect(() => { applyTheme(theme); }, [theme]);
   const joined = state ? { ...crew, state } : undefined;
@@ -205,8 +207,13 @@ export function Companion() {
   return <main className="sf-phone">
     <header className="sf-phone-top">
       <div><h1>SentFinder</h1><small>{state ? `${state.peers.filter((p) => p.connection !== "offline").length} connected` : "iPhone companion"}</small></div>
-      <button className="sf-btn" onClick={() => setTheme(toggleTheme(theme))}>Theme</button>
+      <div className="sf-phone-top-actions">
+        <button className="sf-btn" onClick={() => setTheme(toggleTheme(theme))}>Theme</button>
+        <button className="sf-btn" aria-expanded={about} onClick={() => setAbout(!about)}>About</button>
+      </div>
     </header>
+    {about && <div className="sf-phone-body"><About close={() => setAbout(false)} /></div>}
+    {!about && <>
     {state && !joining && <div className="sf-phone-switch">
       <select aria-label="Workspace" value={state.summary.id} disabled={switching} onChange={(e) => {
         setSwitching(true);
@@ -242,6 +249,7 @@ export function Companion() {
         {TABS.map((name) => <button key={name} className="sf-btn" aria-current={tab === name ? "page" : undefined}
           onClick={() => setTab(name)}>{name === "Gates" && pendingGates.ids.length ? `Gates (${pendingGates.ids.length})` : name}</button>)}
       </nav>
+    </>}
     </>}
   </main>;
 }

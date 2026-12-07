@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Apple privacy manifest for the iPhone app. Copied into the generated Xcode project by
      scripts/patch-ios-project.py. Keep NSPrivacyAccessedAPITypes in sync with the binary:
-     `nm -u Payload/SentFinder.app/SentFinder` (stat/fstat/lstat/fstatat = file timestamps). -->
+     `nm -u Payload/SentFinder.app/SentFinder` (stat/fstat/lstat/fstatat = file timestamps,
+     clock_gettime_nsec_np / mach_absolute_time = system boot time). -->
 <plist version="1.0">
 <dict>
   <key>NSPrivacyTracking</key>
@@ -20,6 +21,16 @@
       <array>
         <!-- Timestamps of files inside the app's own data container (workspace store). -->
         <string>C617.1</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSPrivacyAccessedAPIType</key>
+      <string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+      <key>NSPrivacyAccessedAPITypeReasons</key>
+      <array>
+        <!-- clock_gettime_nsec_np via Rust's Instant: elapsed time between in-app events
+             (timeouts, retry backoff). Never sent off the device. -->
+        <string>35F9.1</string>
       </array>
     </dict>
   </array>

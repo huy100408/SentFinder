@@ -26,3 +26,14 @@
 .sf-phone-device-id { display: block; user-select: all; }
 .sf-phone-totals { display: grid; grid-template-columns: repeat(2, 1fr); gap: .7rem; margin-top: .6rem; }
 .sf-phone-totals dd { font-size: 1.35rem; font-weight: 700; }
+
+/* About / privacy panel (App Review 5.1.1: privacy policy reachable in-app) */
+.sf-phone-top-actions { display: flex; gap: .4rem; }
+.sf-phone-about { padding: .25rem .1rem 1.5rem; line-height: 1.5; }
+.sf-phone-about-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.sf-phone-about h2 { margin: .2rem 0; font-size: 1.15rem; }
+.sf-phone-about h3 { margin: 1.1rem 0 .3rem; font-size: 1rem; }
+.sf-phone-about ul { padding-left: 1.1rem; margin: .3rem 0; }
+.sf-phone-about li { margin: .25rem 0; }
+.sf-phone-about-url span, span.sf-phone-about-url { user-select: text; -webkit-user-select: text; word-break: break-all; }
+.sf-phone-about-fine { opacity: .7; font-size: .85rem; margin-top: 1rem; }
