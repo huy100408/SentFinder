@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy · SentFinder</title>
+  <meta name="description" content="SentFinder privacy policy: what the app stores, what it sends, and what the developer never receives.">
+  <link rel="canonical" href="https://huy100408.github.io/SentFinder/privacy.html">
+  <link rel="icon" type="image/png" href="assets/lil-finder.png">
+  <style>
+    body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #10233a; background: #f4f9ff; margin: 0; }
+    main { max-width: 760px; margin: 0 auto; padding: 48px 24px 80px; }
+    h1 { font-size: 2rem; margin: 0 0 4px; } h2 { font-size: 1.2rem; margin-top: 2em; }
+    .muted { color: #5b6b80; } a { color: #1764d6; } code { background: #e6eef9; padding: 1px 5px; border-radius: 4px; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <p><a href="./">← SentFinder</a></p>
+  <h1>Privacy Policy</h1>
+  <p class="muted">Applies to the SentFinder desktop apps (macOS, Windows), the command-line tool, and the SentFinder iPhone app. Last updated: 7 December 2026.</p>
+
+  <h2>Summary</h2>
+  <p><strong>The developer of SentFinder does not collect any data.</strong> There is no SentFinder account, no SentFinder server, no analytics, no advertising, and no tracking. Your workspace lives on your own devices and is synced directly between them.</p>
+
+  <h2>What the app stores, and where</h2>
+  <ul>
+    <li><strong>Workspace data</strong> — messages, tasks, approvals, handoff notes, agent activity and settings — is stored in the app's data folder on each device that joined the workspace.</li>
+    <li><strong>Device keys</strong> — each device generates its own cryptographic key pair on first launch. The private key never leaves the device.</li>
+    <li><strong>Join codes</strong> grant access to a workspace. Treat them like passwords and share them only with devices you control or people you trust.</li>
+  </ul>
+
+  <h2>How data travels</h2>
+  <ul>
+    <li>Devices in a workspace connect peer-to-peer using <a href="https://iroh.computer">iroh</a> over QUIC. All traffic between devices is end-to-end encrypted.</li>
+    <li>When two devices cannot reach each other directly, traffic can pass through a public iroh relay server. Relays forward encrypted packets and cannot read them; like any internet server they see the IP addresses of the connecting devices. You can turn relays off or use your own relay (<code>--relay disabled</code> or <code>--relay https://your-relay</code>).</li>
+    <li>On the same Wi-Fi, devices find each other with local network discovery (Bonjour/mDNS). This traffic never leaves your local network.</li>
+  </ul>
+
+  <h2>iPhone app permissions</h2>
+  <ul>
+    <li><strong>Camera</strong> — used only to scan the join QR code shown on your computer. Images are processed on the device and never stored or sent.</li>
+    <li><strong>Local Network</strong> — used to find and sync with your other devices on the same Wi-Fi.</li>
+    <li><strong>Notifications</strong> — local notifications (for example, an approval request). They are generated on the phone; no push notification service is used.</li>
+  </ul>
+  <p>The iPhone app does not access your contacts, photos, location, health data or any other personal data, and contains no analytics, advertising or tracking SDKs.</p>
+
+  <h2>Optional features on the desktop app</h2>
+  <p>These are off unless you turn them on and provide your own API key. When enabled, the desktop app sends data directly from your computer to the provider you chose; the developer never receives it.</p>
+  <ul>
+    <li><strong>Lil Finder summaries</strong> send recent workspace text to the OpenAI-compatible endpoint you configure (default: Token Harbor).</li>
+    <li><strong>Voice read-outs</strong> send the text to be spoken to Fish Audio.</li>
+    <li><strong>Update checks</strong> download release information from GitHub.</li>
+  </ul>
+  <p>Those providers' own privacy policies apply to data you send them.</p>
+
+  <h2>Coding agents</h2>
+  <p>SentFinder coordinates AI coding agents you install and run yourself (such as Claude Code, Codex CLI or Hermes). Those agents talk to their own providers under their own terms. SentFinder does not send your code or prompts anywhere on its own.</p>
+
+  <h2>Deleting your data</h2>
+  <p>On iPhone, deleting the app deletes all of its data from the phone. On a computer, delete the workspace folder (the folder you created or joined) and uninstall the app. Because there is no account or server, there is nothing for the developer to delete.</p>
+
+  <h2>Children</h2>
+  <p>SentFinder is a developer tool and is not directed at children.</p>
+
+  <h2>Changes and contact</h2>
+  <p>Changes to this policy are published on this page and in the project's <a href="https://github.com/huy100408/SentFinder">source repository</a>. Questions: <a href="mailto:huy73213@gmail.com">huy73213@gmail.com</a>.</p>
+</main>
+</body>
+</html>
