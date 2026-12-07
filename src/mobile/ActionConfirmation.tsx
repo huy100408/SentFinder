@@ -1,4 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
+import { motion } from "motion/react";
+import { spring } from "./ui";
 
 export function ActionConfirmation({ title, description, confirmLabel, onCancel, onConfirm }: {
   title: string;
@@ -12,17 +14,19 @@ export function ActionConfirmation({ title, description, confirmLabel, onCancel,
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { cancel.current?.focus(); }, []);
 
-  return <div className="sf-phone-confirm" role="group" aria-labelledby={label} aria-describedby={detail} onKeyDown={(event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onCancel();
-    }
-  }}>
+  return <motion.div className="m-confirm" role="group" aria-labelledby={label} aria-describedby={detail}
+    initial={{ opacity: 0, height: 0, marginTop: 0 }} animate={{ opacity: 1, height: "auto", marginTop: 12 }} transition={spring}
+    onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+      }
+    }}>
     <strong id={label}>{title}</strong>
     <p id={detail}>{description}</p>
-    <div className="sf-phone-actions">
-      <button className="sf-btn" type="button" ref={cancel} onClick={onCancel}>Cancel</button>
-      <button className="sf-btn sf-primary" type="button" onClick={onConfirm}>{confirmLabel}</button>
+    <div className="m-actions">
+      <button className="m-btn" type="button" ref={cancel} onClick={onCancel}>Cancel</button>
+      <button className="m-btn m-primary" type="button" onClick={onConfirm}>{confirmLabel}</button>
     </div>
-  </div>;
+  </motion.div>;
 }

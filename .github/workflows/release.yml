@@ -36,12 +36,45 @@ jobs:
         # Exports SF_ICON_CONFIG when Xcode 26 actool is available; otherwise the build uses icon.icns only.
         run: bash scripts/build-macos-icon.sh
 
+      - name: Import Developer ID certificate and notarization key
+        if: runner.os == 'macOS'
+        shell: bash
+        # Optional: without these secrets the release is built unsigned, as before.
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::warning::Apple signing secrets not set; the macOS build will not be notarized."
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"; kcpass=$(openssl rand -hex 24)
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)
+          test -n "$identity"
+          mkdir -p "$RUNNER_TEMP/keys"; key="$RUNNER_TEMP/keys/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
+          { echo "APPLE_SIGNING_IDENTITY=$identity"; echo "APPLE_API_KEY=$APPLE_API_KEY"
+            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"; echo "APPLE_API_KEY_PATH=$key"; } >> "$GITHUB_ENV"
+
       - name: Build macOS DMG and CLI binaries
         if: runner.os == 'macOS'
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        # When APPLE_SIGNING_IDENTITY + APPLE_API_* are in the env, tauri signs (hardened runtime)
+        # and notarizes + staples the .app; scripts/macos-notarize.sh then does the DMG and CLI.
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm run tauri -- build --target universal-apple-darwin --bundles app,dmg ${SF_ICON_CONFIG:+--config "$SF_ICON_CONFIG"}
@@ -62,6 +95,10 @@ jobs:
             cargo build --locked --release -p sentfinder-cli --target "$target"
             cp "target/$target/release/sentfinder" "release-assets/sentfinder-macos-$arch"
           done
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            bash scripts/macos-notarize.sh release-assets/SentFinder-macos-universal.dmg \
+              release-assets/sentfinder-macos-arm64 release-assets/sentfinder-macos-x64
+          fi
           cd release-assets
           for asset in *; do shasum -a 256 "$asset" > "$asset.sha256"; done
 
