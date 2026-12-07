@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 — Notarized macOS builds and a rebuilt iPhone app
+
+- **macOS builds are signed and notarized.** The app, the DMG and *Install SentFinder* carry a Developer ID signature and Apple's notarization ticket, so macOS just asks once whether to open them instead of blocking them. The `sentfinder` CLI binaries are signed and notarized too.
+- **New iPhone companion UI.** A native-style tab bar with badges, page transitions and spring animations like the desktop app, a Messages-style feed, a swipe-down About sheet, and light and dark themes.
+
 ## 0.5.0 — Crew hub, worktrees and Away mode
 
 - **Crew hub:** Turn a goal into an editable plan. Nothing starts until you approve it, and a run uses only the approved snapshot of the plan, so later edits do not change work in progress.

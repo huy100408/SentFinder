@@ -1,8 +1,11 @@
 # Release signing and notarization
 
-**Status: not done.** This is the single largest blocker to adoption — see
-[Why this matters](#why-this-matters). Prices and eligibility below were checked in
-November–December 2026; re-verify before paying.
+**Status: macOS done (v0.5.1), Windows not done.** `release.yml` imports the Developer ID
+certificate and App Store Connect key from the `APPLE_*` secrets; `tauri build` signs (hardened
+runtime) and notarizes the app, `scripts/build-macos-installer.sh` does the same for *Install
+SentFinder*, and `scripts/macos-notarize.sh` signs, notarizes and staples the DMG and notarizes the
+CLI binaries. Without the secrets the build falls back to unsigned. The rest of this page describes
+the situation before v0.5.1 and the Windows options. Prices were checked in November–December 2026.
 
 ## Why this matters
 

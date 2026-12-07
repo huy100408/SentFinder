@@ -11,8 +11,11 @@ set -euo pipefail
 dmg=${1:?usage: macos-notarize.sh <dmg> [cli-binary ...]}; shift
 
 notarize() {
-  xcrun notarytool submit "$1" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" \
-    --wait --timeout 45m --output-format json | tee /dev/stderr | grep -q '"status" *: *"Accepted"' || {
+  local out
+  out=$(xcrun notarytool submit "$1" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" \
+    --wait --timeout 45m --output-format json) || true
+  echo "$out" >&2
+  grep -q '"status" *: *"Accepted"' <<<"$out" || {
     echo "notarization of $1 was not accepted; see: xcrun notarytool log <id> --key ..." >&2; exit 1; }
 }
 
@@ -22,8 +25,10 @@ hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mnt" >/dev/null
 trap 'hdiutil detach "$mnt" -quiet || true' EXIT
 app=$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)
 codesign --verify --strict --deep "$app"
-codesign -dv --verbose=2 "$app" 2>&1 | grep -q "Authority=Developer ID Application" || { echo "app is not Developer ID signed" >&2; exit 1; }
-codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime" || { echo "app lacks hardened runtime" >&2; exit 1; }
+# Capture first: `codesign | grep -q` fails under pipefail when grep exits early (SIGPIPE).
+info=$(codesign -dv --verbose=2 "$app" 2>&1)
+grep -q "Authority=Developer ID Application" <<<"$info" || { echo "app is not Developer ID signed" >&2; exit 1; }
+grep -q "flags=.*runtime" <<<"$info" || { echo "app lacks hardened runtime" >&2; exit 1; }
 xcrun stapler validate "$app"
 spctl -a -t exec -vv "$app"
 hdiutil detach "$mnt" -quiet; trap - EXIT

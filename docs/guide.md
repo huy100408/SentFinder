@@ -22,10 +22,10 @@ The optional wizard can join a workspace using a code from another device. It de
 
 **Manual download:** Installers and CLI binaries are on [GitHub Releases](https://github.com/huy100408/SentFinder/releases/latest). The macOS installer downloads the published DMG when a complete release exists, and builds from source when it does not; use `bash -s -- --from-source` to force a source build (it may install Xcode Command Line Tools, Rust, and Node). Set `SENTFINDER_REF` to build a specific branch or tag. iOS packaging is skipped until signing is configured.
 
-**First run from a manual download.** The published macOS and Windows builds are not code-signed yet, so the OS does not recognize the publisher. The one-line installers above handle this; a DMG or `.exe` you download yourself does not.
+**First run from a manual download.**
 
-- **macOS:** the first launch shows *"SentFinder" Not Opened — Apple could not verify it is free of malware*. Click **Done**, then go to **System Settings → Privacy & Security**, find *"SentFinder" was blocked to protect your Mac*, and click **Open Anyway**. This is needed once per app. In Terminal, `xattr -dr com.apple.quarantine /Applications/SentFinder.app` does the same.
-- **Double-click installer:** `Install-SentFinder-macos.zip` on the release page contains *Install SentFinder*, which opens Terminal and runs the macOS install command above, wizard included. macOS blocks it once in the same way; allow it with **Open Anyway**.
+- **macOS:** from v0.5.1 the app, the DMG and *Install SentFinder* are signed with a Developer ID and notarized by Apple. The first launch asks *"SentFinder" is an app downloaded from the Internet. Are you sure you want to open it?*; click **Open**. (v0.5.0 and older are not notarized: click **Done**, then **System Settings → Privacy & Security → Open Anyway**.)
+- **Double-click installer:** `Install-SentFinder-macos.zip` on the release page contains *Install SentFinder*, which opens Terminal and runs the macOS install command above, wizard included.
 - **Windows:** SmartScreen shows *"Windows protected your PC"*. Choose **More info → Run anyway**.
 
 See [docs/security/release-signing.md](security/release-signing.md) for the signing and notarization plan.

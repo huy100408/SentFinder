@@ -67,8 +67,8 @@ curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/i
 
 Rather not use Terminal? Download
 [**Install SentFinder**](https://github.com/huy100408/SentFinder/releases/latest/download/Install-SentFinder-macos.zip)
-and double-click it. It opens a Terminal window and runs the same installer for you. Because it is
-not notarized yet, macOS blocks it the first time; see *First run* below.
+and double-click it. It opens a Terminal window and runs the same installer for you. It is signed and
+notarized, so macOS only asks you to confirm **Open** the first time.
 
 With Homebrew (desktop app only, no first-run prompt):
 
@@ -95,15 +95,9 @@ Prefer a normal download? Grab the installer straight from
 
 Every asset ships with a `.sha256` file the installers verify before anything is written.
 
-> **First run from a direct download — read this.** The macOS and Windows builds are currently
-> **not code-signed**, so your OS does not yet recognize the publisher. The one-line installers
-> above handle this for you; a manual download does not.
->
-> **macOS:** the first time you open a downloaded copy of SentFinder or Install SentFinder, macOS
-> shows *“SentFinder” Not Opened — Apple could not verify it is free of malware*. Click **Done**,
-> then open **System Settings → Privacy & Security**, scroll to *“SentFinder” was blocked to
-> protect your Mac*, and click **Open Anyway**. You only do this once per app. From Terminal,
-> `xattr -dr com.apple.quarantine /Applications/SentFinder.app` does the same.
+> **First run from a direct download.** From v0.5.1 the macOS app, DMG and *Install SentFinder*
+> are signed with a Developer ID and **notarized by Apple**. macOS asks once whether to open an app
+> downloaded from the Internet; click **Open**. The Windows build is not code-signed yet.
 >
 > **Windows:** SmartScreen shows *“Windows protected your PC”*. Choose **More info → Run anyway**.
 >

@@ -180,7 +180,7 @@ jobs:
             printf '%s\n' '- **macOS:** `curl -fsSL https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-macos.sh | bash`, or double-click `Install-SentFinder-macos.zip`, or open `SentFinder-macos-universal.dmg`.'
             printf '%s\n' '- **Windows:** `irm https://raw.githubusercontent.com/huy100408/SentFinder/main/scripts/install-windows.ps1 | iex`, or run `SentFinder-windows-x64-setup.exe`.'
             printf '%s\n' '- **iPhone:** `SentFinder-ios-unsigned.ipa` (sideload, see docs/ios.md). **CLI only:** `sentfinder-*`.' ''
-            printf '%s\n\n' '> **First run:** builds are not code-signed yet. macOS blocks a downloaded app once: click **Done**, then **System Settings → Privacy & Security → Open Anyway**. Windows: SmartScreen → **More info → Run anyway**.'
+            printf '%s\n\n' '> **First run:** the macOS app, DMG and installer are signed and notarized by Apple; macOS asks once, click **Open**. The Windows build is not code-signed yet: SmartScreen → **More info → Run anyway**.'
             printf '%s\n\n' "## What's new in $version"
             printf '%s\n\n' "$notes"
             printf '%s\n' "Full history: [CHANGELOG.md](https://github.com/${GH_REPO}/blob/main/CHANGELOG.md)"

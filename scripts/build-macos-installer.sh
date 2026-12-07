@@ -5,9 +5,9 @@
 # usage: scripts/build-macos-installer.sh [output-dir]      (default: release-assets)
 # env:   SF_INSTALL_COMMAND  override the command the app runs (used by tests)
 #
-# The app is ad-hoc signed, like the desktop build. Until releases are notarized,
-# a downloaded copy is blocked once and opened from System Settings → Privacy &
-# Security → Open Anyway. See docs/security/release-signing.md.
+# With APPLE_SIGNING_IDENTITY + APPLE_API_KEY/APPLE_API_ISSUER/APPLE_API_KEY_PATH set, the app is
+# Developer ID signed (hardened runtime), notarized and stapled, so Gatekeeper opens it normally.
+# Without them it is ad-hoc signed and a downloaded copy is blocked once (Open Anyway).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,11 +41,25 @@ cp "$root/src-tauri/icons/icon.icns" "$app/Contents/Resources/applet.icns"
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$plist"
 
-# Editing the bundle invalidates osacompile's signature; re-sign ad hoc.
-codesign --force --deep --sign - "$app"
-codesign --verify --strict "$app"
-
 zip="$out/Install-SentFinder-macos.zip"
 rm -f "$zip"
-(cd "$work" && ditto -c -k --keepParent --sequesterRsrc "Install SentFinder.app" "$zip")
+pack() { (cd "$work" && ditto -c -k --keepParent --sequesterRsrc "Install SentFinder.app" "$zip"); }
+
+# Editing the bundle invalidates osacompile's signature; re-sign.
+if [[ -n ${APPLE_SIGNING_IDENTITY:-} ]]; then
+  codesign --force --deep --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$app"
+  codesign --verify --strict "$app"
+  pack
+  result=$(xcrun notarytool submit "$zip" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+    --issuer "$APPLE_API_ISSUER" --wait --timeout 45m --output-format json) || true
+  echo "$result"
+  grep -q '"status" *: *"Accepted"' <<<"$result" || { echo "error: installer notarization failed" >&2; exit 1; }
+  xcrun stapler staple "$app"
+  spctl -a -t exec -vv "$app"
+  rm -f "$zip"
+else
+  codesign --force --deep --sign - "$app"
+  codesign --verify --strict "$app"
+fi
+pack
 echo "built $zip (v$version)"
