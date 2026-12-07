@@ -103,6 +103,17 @@ async function invoke(cmd: string, args: Record<string, unknown> = {}): Promise<
     case "decide_approval": return { ...approvals.find((a) => a.id === args.approvalId)!, status: args.approve ? "approved" : "rejected" };
     case "pairing_phone_info": return { device_id: ME, fingerprint: "7F3A-91C2-D04E-55B8", trusted_owner: "mac-1" };
     case "gate_list": return [];
+    case "get_stats": return {
+      totals: { messages: 64, tasks_created: 11, tasks_done: 9, approvals: 14, approvals_approved: 12, runs: 38, completed: 35,
+        failed: 3, tokens_in: 1_480_000, tokens_out: 212_000, cost_usd: 18.42, cost_estimated: true },
+      per_day: [],
+      agents: [
+        { agent: "claude", device: "MacBook Air", online: true, runs: 19, success_rate: 0.95, failures: 1, tokens: 980_000, cost_usd: 11.2 },
+        { agent: "codex", device: "Windows laptop", online: true, runs: 12, success_rate: 0.92, failures: 1, tokens: 560_000, cost_usd: 6.1 },
+        { agent: "hermes", device: "MacBook Air", online: true, runs: 7, success_rate: 0.86, failures: 1, tokens: 152_000, cost_usd: 1.12 },
+      ],
+      top_senders: [{ who: "you", messages: 21 }],
+    };
     case "steer_agent": case "control_agent": return null;
     case "plugin:event|listen": return ++cb;
     case "plugin:event|unlisten": return null;
