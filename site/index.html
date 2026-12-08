@@ -568,21 +568,26 @@
       <div class="iphone-honest" data-reveal>
         <h3>What it is not</h3>
         <ul>
-          <li><strong>Sideloading only.</strong> Once the unsigned <code>.ipa</code> is published, you'll sign it with your own Apple ID. It isn't an App Store app.</li>
+          <li><strong>A companion, not a host.</strong> It needs SentFinder running on a Mac or Windows PC to join.</li>
           <li><strong>No agents run on the phone</strong>, and there is no live screen sharing from it.</li>
           <li><strong>No push service.</strong> Local notifications are intended for while the app is open or briefly in the background.</li>
         </ul>
       </div>
 
-      <h3 id="iphone-sideload" class="sf-h3" data-reveal>Sideloading steps</h3>
+      <h3 class="sf-h3" data-reveal>Get it</h3>
       <ol class="iphone-steps" data-reveal>
-        <li><b>Get the IPA once published.</b> Look for <code>SentFinder-ios-unsigned.ipa</code> in GitHub Releases (iOS 15 or later).</li>
+        <li><b>Install SentFinder from the <a href="https://apps.apple.com/app/sentfinder/id6843916856" target="_blank" rel="noopener">App Store</a></b> (free, iPhone, iOS 15 or later).</li>
+        <li><b>Join</b> by scanning the QR from the desktop app, or paste the join code.</li>
+      </ol>
+      <h3 id="iphone-sideload" class="sf-h3" data-reveal>Or sideload the open-source build</h3>
+      <ol class="iphone-steps" data-reveal>
+        <li><b>Get the IPA.</b> Look for <code>SentFinder-ios-unsigned.ipa</code> in GitHub Releases.</li>
         <li><b>Sideload it</b> with <a href="https://altstore.io" target="_blank" rel="noopener">AltStore</a>, <a href="https://sidestore.io" target="_blank" rel="noopener">SideStore</a> or <a href="https://sideloadly.io" target="_blank" rel="noopener">Sideloadly</a>. They sign it with your Apple ID.</li>
         <li><b>Re-sign every 7 days</b> with a free Apple ID. On iOS 16 and later, turn on Developer Mode if required by your sideloading tool.</li>
         <li><b>Join</b> by scanning the QR from the desktop app, or type the join code.</li>
       </ol>
       <div class="iphone-ctas" data-reveal>
-        <a class="sf-btn sf-btn--primary sf-btn--lg" href="#download" data-plat-link="ios">Check iPhone availability</a>
+        <a class="sf-btn sf-btn--primary sf-btn--lg" href="https://apps.apple.com/app/sentfinder/id6843916856" target="_blank" rel="noopener">Download on the App Store</a>
       </div>
     </div>
 
@@ -1068,10 +1073,12 @@
       <div class="download-panel" id="download-panel-ios" role="tabpanel" aria-labelledby="download-tab-ios" data-plat="ios" aria-hidden="true">
         <div class="download-grid">
           <article class="download-way download-way--cmd">
-            <header class="download-way__head"><span class="download-num" aria-hidden="true">1</span><h3 class="sf-h3">Sideload it</h3><span class="download-badge">Not on the App Store</span></header>
-            <p class="download-way__sub">The companion is distributed as an unsigned <strong>.ipa</strong> when available. You sign it with your own Apple ID using a sideloading tool.</p>
+            <header class="download-way__head"><span class="download-num" aria-hidden="true">1</span><h3 class="sf-h3">App Store</h3><span class="download-badge">Free</span></header>
+            <p class="download-way__sub">Install <a href="https://apps.apple.com/app/sentfinder/id6843916856" target="_blank" rel="noopener"><strong>SentFinder on the App Store</strong></a>, open it, and scan the join QR from the desktop app or paste the join code.</p>
+            <p class="download-way__sub"><a class="sf-btn sf-btn--primary" href="https://apps.apple.com/app/sentfinder/id6843916856" target="_blank" rel="noopener">Download on the App Store</a></p>
+            <p class="download-way__sub">Prefer to build it yourself? Sideload the open-source <strong>.ipa</strong> instead:</p>
             <ol class="download-steps">
-              <li>Download the <code>.ipa</code> once it's published.</li>
+              <li>Download <code>SentFinder-ios-unsigned.ipa</code> from GitHub Releases.</li>
               <li>Install it with <a href="https://altstore.io" target="_blank" rel="noopener">AltStore</a>, <a href="https://sidestore.io" target="_blank" rel="noopener">SideStore</a> or <a href="https://sideloadly.io" target="_blank" rel="noopener">Sideloadly</a>, using your Apple ID.</li>
               <li>On iOS 16 or later, turn on <strong>Developer Mode</strong> (Settings → Privacy &amp; Security). If iOS asks, trust your Apple ID under Settings → General → VPN &amp; Device Management.</li>
               <li><strong>Free Apple ID: re-sign every 7 days</strong>, or the app stops opening.</li>
@@ -1086,7 +1093,7 @@
           </article>
 
           <article class="download-way download-way--file">
-            <header class="download-way__head"><span class="download-num" aria-hidden="true">2</span><h3 class="sf-h3">iPhone package</h3></header>
+            <header class="download-way__head"><span class="download-num" aria-hidden="true">2</span><h3 class="sf-h3">Sideload package</h3></header>
             <p class="download-way__sub" data-ios-status role="status">A direct link appears here once the IPA is available in a stable GitHub release.</p>
             <a class="download-file" href="https://github.com/huy100408/SentFinder/releases" data-asset="SentFinder-ios-unsigned.ipa" data-magnetic>
               <span class="download-file__halo" aria-hidden="true"><i class="download-file__spin"></i></span>
@@ -1099,7 +1106,7 @@
                 <span class="download-file__text">
                   <span class="download-file__label"><span data-asset-label="Download for iPhone">Check GitHub Releases</span><span class="download-size"></span></span>
                   <span class="download-file__name">SentFinder-ios-unsigned.ipa</span>
-                  <span class="download-file__meta">Unsigned · iOS 15+ · sideload only</span>
+                  <span class="download-file__meta">Unsigned · iOS 15+ · for sideloading</span>
                 </span>
               </span>
             </a>

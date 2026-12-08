@@ -90,6 +90,7 @@ Prefer a normal download? Grab the installer straight from
 | macOS (double-click installer) | [`Install-SentFinder-macos.zip`](https://github.com/huy100408/SentFinder/releases/latest/download/Install-SentFinder-macos.zip) |
 | macOS (universal) | [`SentFinder-macos-universal.dmg`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-macos-universal.dmg) |
 | Windows x64 | [`SentFinder-windows-x64-setup.exe`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-windows-x64-setup.exe) |
+| iPhone | [**App Store**](https://apps.apple.com/app/sentfinder/id6843916856) (free) |
 | iPhone (sideload) | [`SentFinder-ios-unsigned.ipa`](https://github.com/huy100408/SentFinder/releases/latest/download/SentFinder-ios-unsigned.ipa) |
 | CLI only | `sentfinder-macos-arm64`, `sentfinder-macos-x64`, `sentfinder-windows-x64.exe` |
 

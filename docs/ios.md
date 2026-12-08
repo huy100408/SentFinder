@@ -2,7 +2,14 @@
 
 The iPhone companion is a separate SentFinder peer. It syncs the workspace and lets you read/send messages, view activity and statistics, decide approvals, and send signed controls to agents on your other devices. It does not run agents, autopilots, or live screen sharing. Keep a desktop peer online when joining or testing sync.
 
-## Sideload the unsigned IPA
+## Install from the App Store
+
+SentFinder is free on the [App Store](https://apps.apple.com/app/sentfinder/id6843916856) (iPhone, iOS 15 or later). Install it, open it, then scan the desktop's invite QR or paste its `sf2-…` join code. App Store builds update automatically.
+
+## Or sideload the unsigned IPA
+
+For building it yourself or testing unreleased builds.
+
 
 1. Download `SentFinder-ios-unsigned.ipa` and `SentFinder-ios-unsigned.ipa.sha256` from the same GitHub release (or the `sentfinder-ios` artifact on the exact **iOS** workflow run, for test builds). Extract the outer Actions artifact ZIP if using Actions; import the IPA itself. On macOS verify it with `shasum -a 256 -c SentFinder-ios-unsigned.ipa.sha256`; on Windows PowerShell compare `Get-FileHash .\SentFinder-ios-unsigned.ipa -Algorithm SHA256` with the checksum file.
 2. Sign and install with your own Apple account: [AltStore Classic](https://altstore.io/) uses AltServer on a Mac or PC; [SideStore](https://sidestore.io/) uses its one-time pairing setup and refreshes from the phone; [Sideloadly](https://sideloadly.io/) can sign and install the IPA from a Mac or PC. Follow the chosen tool's official setup, including trusting the computer/profile and enabling Developer Mode on iOS versions that require it. Don't share your credentials, pairing file, or provisioning profile.
